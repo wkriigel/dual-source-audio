@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Audio library — personal media files, not source code
+audio/
+
+# Runtime state — auto-written by server, changes constantly
+state.json
+
+# Local config — contains machine-specific paths
+.env
+roots.json
+
+# Claude Code local settings — machine-specific permission rules
+.claude/settings.local.json
+
+# Old backup archives
+backups/
+
+# Claude workflow bootstrap meta-file
+claude-bootstrap-prompt.md
+
+# Dropbox sync temp files
+*.tmp.*

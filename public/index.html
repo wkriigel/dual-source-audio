@@ -1,0 +1,595 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="apple-touch-icon" href="/icon.png" />
+    <link rel="stylesheet" href="/style.css" />
+    <title>Dual Source Audio</title>
+  </head>
+  <body>
+    <!-- Brand header -->
+    <header class="dcd-header">
+      <span class="brand-name">Audio Solutions Int.</span>
+      <div class="brand-product">
+        <div class="brand-product-outer">
+          <div class="brand-product-inner">Dual Source Audio</div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Player A -->
+    <section class="dcd-player" id="player-a-wrap">
+      <div class="tape">
+        <div class="tape-side">
+          <span class="deck-label">Deck 1</span>
+          <span class="knob-label">rev</span>
+          <button class="knob-btn knob-rev" id="btn-a-rev">
+            <svg class="knob-svg" viewBox="0 0 104 104" fill="none">
+              <defs>
+                <filter id="ksf-a-rev" x="0" y="0" width="104" height="104" filterUnits="userSpaceOnUse">
+                  <feFlood flood-opacity="0" result="bg" />
+                  <feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="alpha" />
+                  <feOffset dy="4" />
+                  <feGaussianBlur stdDeviation="6" />
+                  <feComposite in2="alpha" operator="out" />
+                  <feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.25 0" />
+                  <feBlend in2="bg" result="shadow" />
+                  <feBlend in="SourceGraphic" in2="shadow" />
+                </filter>
+                <radialGradient id="kgf-a-rev" cx="42%" cy="36%" r="55%">
+                  <stop offset="0%" stop-color="#e1dfdf" />
+                  <stop offset="55%" stop-color="#d7d5d5" />
+                  <stop offset="100%" stop-color="#cfcdcd" />
+                </radialGradient>
+                <filter
+                  id="kntex-a-rev"
+                  x="20"
+                  y="16"
+                  width="64"
+                  height="64"
+                  filterUnits="userSpaceOnUse"
+                  color-interpolation-filters="sRGB">
+                  <feTurbulence type="fractalNoise" baseFrequency="0.5" numOctaves="27" result="noise" />
+                  <feColorMatrix type="saturate" values="0" in="noise" result="gray" />
+                  <feComposite in="gray" in2="SourceGraphic" operator="in" />
+                </filter>
+              </defs>
+              <circle cx="52" cy="48" r="36.5" fill="url(#kgf-a-rev)" stroke="#676767" stroke-width="7" filter="url(#ksf-a-rev)" />
+              <circle class="knob-noise" cx="52" cy="48" r="32" fill="#808080" filter="url(#kntex-a-rev)" opacity="1" />
+              <text
+                class="knob-label-text"
+                x="48"
+                y="48"
+                text-anchor="middle"
+                dominant-baseline="central"
+                font-size="16"
+                font-weight="700"
+                fill="#53535380"
+                font-family="system-ui,-apple-system,sans-serif">
+                &#x2212;30
+              </text>
+            </svg>
+          </button>
+        </div>
+
+        <div class="tape-center">
+          <div class="cover-area">
+            <img id="art-a" class="cover-art hidden" alt="" />
+            <div id="art-a-ph" class="cover-ph"></div>
+            <div class="track-strip">
+              <span id="title-a" class="track-strip-text">No book loaded</span>
+            </div>
+            <div class="cover-inset" aria-hidden="true"></div>
+          </div>
+        </div>
+
+        <div class="tape-side">
+          <span class="knob-label">cue</span>
+          <button class="knob-btn knob-fwd" id="btn-a-cue">
+            <svg class="knob-svg" viewBox="0 0 104 104" fill="none">
+              <defs>
+                <filter id="ksf-a-cue" x="0" y="0" width="104" height="104" filterUnits="userSpaceOnUse">
+                  <feFlood flood-opacity="0" result="bg" />
+                  <feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="alpha" />
+                  <feOffset dy="4" />
+                  <feGaussianBlur stdDeviation="6" />
+                  <feComposite in2="alpha" operator="out" />
+                  <feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.25 0" />
+                  <feBlend in2="bg" result="shadow" />
+                  <feBlend in="SourceGraphic" in2="shadow" />
+                </filter>
+                <radialGradient id="kgf-a-cue" cx="42%" cy="36%" r="55%">
+                  <stop offset="0%" stop-color="#e1dfdf" />
+                  <stop offset="55%" stop-color="#d7d5d5" />
+                  <stop offset="100%" stop-color="#cfcdcd" />
+                </radialGradient>
+                <filter
+                  id="kntex-a-cue"
+                  x="20"
+                  y="16"
+                  width="64"
+                  height="64"
+                  filterUnits="userSpaceOnUse"
+                  color-interpolation-filters="sRGB">
+                  <feTurbulence type="fractalNoise" baseFrequency="0.5" numOctaves="27" result="noise" />
+                  <feColorMatrix type="saturate" values="0" in="noise" result="gray" />
+                  <feComposite in="gray" in2="SourceGraphic" operator="in" />
+                </filter>
+              </defs>
+              <circle cx="52" cy="48" r="36.5" fill="url(#kgf-a-cue)" stroke="#676767" stroke-width="7" filter="url(#ksf-a-cue)" />
+              <circle class="knob-noise" cx="52" cy="48" r="32" fill="#808080" filter="url(#kntex-a-cue)" opacity="1" />
+              <text
+                class="knob-label-text"
+                x="49"
+                y="48"
+                text-anchor="middle"
+                dominant-baseline="central"
+                font-size="16"
+                font-weight="700"
+                fill="#53535380"
+                font-family="system-ui,-apple-system,sans-serif">
+                +30
+              </text>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="dcd-grill">
+        <div class="grill-bar"></div>
+        <div class="grill-bar grill-progress" id="grill-a">
+          <div class="grill-seg-elapsed"></div>
+          <div class="grill-seg-sliver"></div>
+          <div class="grill-seg-rem"></div>
+          <input type="range" class="grill-seek" id="seek-a" min="0" max="100" step="0.1" value="0" />
+        </div>
+        <div class="grill-bar"></div>
+      </div>
+
+      <div class="btn-labels">
+        <div class="btn-label-item btn-lbl-browse">browse<span class="btn-icon">&#x23CF;&#xFE0E;</span></div>
+        <div class="btn-label-item btn-lbl-back">prev<span class="btn-icon">&#x23EE;&#xFE0E;</span></div>
+        <div class="btn-label-item btn-lbl-next">next<span class="btn-icon">&#x23ED;&#xFE0E;</span></div>
+        <div class="btn-label-item btn-lbl-play">play<span class="btn-icon">&#x25B6;&#xFE0E;</span></div>
+        <div class="btn-label-item btn-lbl-stop">stop<span class="btn-icon">&#x23F9;&#xFE0E;</span></div>
+        <div class="btn-label-item btn-lbl-pause">pause<span class="btn-icon">&#x23F8;&#xFE0E;</span></div>
+      </div>
+
+      <div class="btn-actions">
+        <button class="dcd-btn dcd-btn-browse" id="btn-queue-a">
+          <div class="btn-inner">
+            <div class="btn-color-fade" style="--btn-clr: rgba(0, 192, 232, 0.79)"></div>
+            <div class="btn-color-pure" style="--btn-clr: #00c0e8"></div>
+            <div class="btn-top-edge"></div>
+            <div class="btn-face"></div>
+            <div class="btn-bot-edge"></div>
+          </div>
+        </button>
+        <button class="dcd-btn dcd-btn-back" id="btn-a-prev">
+          <div class="btn-inner">
+            <div class="btn-color-fade" style="--btn-clr: rgba(203, 48, 224, 0.57)"></div>
+            <div class="btn-color-pure" style="--btn-clr: #cb30e0"></div>
+            <div class="btn-top-edge"></div>
+            <div class="btn-face"></div>
+            <div class="btn-bot-edge"></div>
+          </div>
+        </button>
+        <button class="dcd-btn dcd-btn-next" id="btn-a-next">
+          <div class="btn-inner">
+            <div class="btn-color-fade" style="--btn-clr: rgba(203, 48, 224, 0.57)"></div>
+            <div class="btn-color-pure" style="--btn-clr: #cb30e0"></div>
+            <div class="btn-top-edge"></div>
+            <div class="btn-face"></div>
+            <div class="btn-bot-edge"></div>
+          </div>
+        </button>
+        <button class="dcd-btn dcd-btn-play" id="btn-a-play">
+          <div class="btn-inner">
+            <div class="btn-color-fade" style="--btn-clr: rgba(52, 199, 89, 0.62)"></div>
+            <div class="btn-color-pure" style="--btn-clr: #34c759"></div>
+            <div class="btn-top-edge"></div>
+            <div class="btn-face"></div>
+            <div class="btn-bot-edge"></div>
+          </div>
+        </button>
+        <button class="dcd-btn dcd-btn-stop" id="btn-a-stop">
+          <div class="btn-inner">
+            <div class="btn-color-fade" style="--btn-clr: rgba(255, 141, 40, 0.78)"></div>
+            <div class="btn-color-pure" style="--btn-clr: #ff8d28"></div>
+            <div class="btn-top-edge"></div>
+            <div class="btn-face"></div>
+            <div class="btn-bot-edge"></div>
+          </div>
+        </button>
+        <button class="dcd-btn dcd-btn-pause" id="btn-a-pause">
+          <div class="btn-inner">
+            <div class="btn-color-fade" style="--btn-clr: rgba(255, 204, 0, 0.95)"></div>
+            <div class="btn-color-pure" style="--btn-clr: #ffcc00"></div>
+            <div class="btn-top-edge"></div>
+            <div class="btn-face"></div>
+            <div class="btn-bot-edge"></div>
+          </div>
+        </button>
+      </div>
+
+      <div class="player-spacer" aria-hidden="true"></div>
+    </section>
+
+    <!-- Center controls -->
+    <section class="dcd-center">
+      <div class="center-border" aria-hidden="true"></div>
+      <div class="center-inner">
+        <div class="level-section">
+          <div class="level-knob-wrap">
+            <svg class="level-knob-svg" viewBox="0 0 261 261" fill="none">
+              <defs>
+                <filter id="ksf-level" x="0" y="0" width="261" height="261" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+                  <feFlood flood-opacity="0" result="bg" />
+                  <feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="alpha" />
+                  <feMorphology in="alpha" operator="dilate" radius="3" result="dilated" />
+                  <feOffset dy="4" />
+                  <feGaussianBlur stdDeviation="6" />
+                  <feComposite in2="alpha" operator="out" />
+                  <feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.25 0" />
+                  <feBlend in2="bg" result="shadow" />
+                  <feBlend in="SourceGraphic" in2="shadow" />
+                </filter>
+                <radialGradient id="kgf-level" cx="40%" cy="34%" r="58%">
+                  <stop offset="0%" stop-color="#e2e0e0" />
+                  <stop offset="50%" stop-color="#d8d6d6" />
+                  <stop offset="100%" stop-color="#cfcdcd" />
+                </radialGradient>
+                <filter id="kntex-level" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
+                  <feTurbulence type="fractalNoise" baseFrequency="0.5" numOctaves="27" result="noise" />
+                  <feColorMatrix type="saturate" values="0" in="noise" result="gray" />
+                  <feComposite in="gray" in2="SourceGraphic" operator="in" />
+                </filter>
+              </defs>
+              <circle cx="130.5" cy="126.5" r="112" fill="url(#kgf-level)" stroke="#676767" stroke-width="7" filter="url(#ksf-level)" />
+              <circle
+                id="level-knob-noise"
+                class="knob-noise"
+                cx="130.5"
+                cy="126.5"
+                r="106"
+                fill="#808080"
+                filter="url(#kntex-level)"
+                opacity="1" />
+              <line
+                id="level-knob-pointer"
+                class="level-knob-pointer"
+                x1="130.5"
+                y1="126.5"
+                x2="130.5"
+                y2="40.5"
+                stroke="#535353"
+                stroke-width="8"
+                stroke-linecap="round" />
+            </svg>
+          </div>
+          <span class="level-label">mix</span>
+        </div>
+
+        <div class="dcd-display-edges">
+          <div class="dcd-display">
+            <div class="dcd-display-inner">
+              <div class="disp-row">
+                <span id="track-count-a" class="disp-stat"></span>
+                <span id="queue-time-a" class="disp-time"></span>
+              </div>
+
+              <div class="meter-display">
+                <div class="meter-track" id="meter-a">
+                  <div class="meter-seg-normal"></div>
+                  <div class="meter-seg-hot"></div>
+                  <div class="meter-seg-gap"></div>
+                  <div class="meter-seg-peak"></div>
+                  <div class="meter-seg-bg"></div>
+                </div>
+                <div class="meter-track" id="meter-b">
+                  <div class="meter-seg-normal"></div>
+                  <div class="meter-seg-hot"></div>
+                  <div class="meter-seg-gap"></div>
+                  <div class="meter-seg-peak"></div>
+                  <div class="meter-seg-bg"></div>
+                </div>
+              </div>
+
+              <div class="disp-row">
+                <span id="track-count-b" class="disp-stat"></span>
+                <span id="queue-time-b" class="disp-time"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+    <div class="player-spacer" aria-hidden="true"></div>
+    <!-- Player B -->
+    <section class="dcd-player" id="player-b-wrap">
+      <div class="tape">
+        <div class="tape-side">
+          <span class="deck-label">Deck 2</span>
+          <span class="knob-label">rev</span>
+          <button class="knob-btn knob-rev" id="btn-b-rev">
+            <svg class="knob-svg" viewBox="0 0 104 104" fill="none">
+              <defs>
+                <filter id="ksf-b-rev" x="0" y="0" width="104" height="104" filterUnits="userSpaceOnUse">
+                  <feFlood flood-opacity="0" result="bg" />
+                  <feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="alpha" />
+                  <feOffset dy="4" />
+                  <feGaussianBlur stdDeviation="6" />
+                  <feComposite in2="alpha" operator="out" />
+                  <feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.25 0" />
+                  <feBlend in2="bg" result="shadow" />
+                  <feBlend in="SourceGraphic" in2="shadow" />
+                </filter>
+                <radialGradient id="kgf-b-rev" cx="42%" cy="36%" r="55%">
+                  <stop offset="0%" stop-color="#e1dfdf" />
+                  <stop offset="55%" stop-color="#d7d5d5" />
+                  <stop offset="100%" stop-color="#cfcdcd" />
+                </radialGradient>
+                <filter
+                  id="kntex-b-rev"
+                  x="20"
+                  y="16"
+                  width="64"
+                  height="64"
+                  filterUnits="userSpaceOnUse"
+                  color-interpolation-filters="sRGB">
+                  <feTurbulence type="fractalNoise" baseFrequency="0.5" numOctaves="27" result="noise" />
+                  <feColorMatrix type="saturate" values="0" in="noise" result="gray" />
+                  <feComposite in="gray" in2="SourceGraphic" operator="in" />
+                </filter>
+              </defs>
+              <circle cx="52" cy="48" r="36.5" fill="url(#kgf-b-rev)" stroke="#676767" stroke-width="7" filter="url(#ksf-b-rev)" />
+              <circle class="knob-noise" cx="52" cy="48" r="32" fill="#808080" filter="url(#kntex-b-rev)" opacity="1" />
+              <text
+                class="knob-label-text"
+                x="48"
+                y="48"
+                text-anchor="middle"
+                dominant-baseline="central"
+                font-size="16"
+                font-weight="700"
+                fill="#53535380"
+                font-family="system-ui,-apple-system,sans-serif">
+                &#x2212;30
+              </text>
+            </svg>
+          </button>
+        </div>
+
+        <div class="tape-center">
+          <div class="cover-area">
+            <img id="art-b" class="cover-art hidden" alt="" />
+            <div id="art-b-ph" class="cover-ph"></div>
+            <div class="track-strip">
+              <span id="title-b" class="track-strip-text">No music queued</span>
+            </div>
+            <div class="cover-inset" aria-hidden="true"></div>
+          </div>
+        </div>
+
+        <div class="tape-side">
+          <span class="knob-label">cue</span>
+          <button class="knob-btn knob-fwd" id="btn-b-cue">
+            <svg class="knob-svg" viewBox="0 0 104 104" fill="none">
+              <defs>
+                <filter id="ksf-b-cue" x="0" y="0" width="104" height="104" filterUnits="userSpaceOnUse">
+                  <feFlood flood-opacity="0" result="bg" />
+                  <feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="alpha" />
+                  <feOffset dy="4" />
+                  <feGaussianBlur stdDeviation="6" />
+                  <feComposite in2="alpha" operator="out" />
+                  <feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.25 0" />
+                  <feBlend in2="bg" result="shadow" />
+                  <feBlend in="SourceGraphic" in2="shadow" />
+                </filter>
+                <radialGradient id="kgf-b-cue" cx="42%" cy="36%" r="55%">
+                  <stop offset="0%" stop-color="#e1dfdf" />
+                  <stop offset="55%" stop-color="#d7d5d5" />
+                  <stop offset="100%" stop-color="#cfcdcd" />
+                </radialGradient>
+                <filter
+                  id="kntex-b-cue"
+                  x="20"
+                  y="16"
+                  width="64"
+                  height="64"
+                  filterUnits="userSpaceOnUse"
+                  color-interpolation-filters="sRGB">
+                  <feTurbulence type="fractalNoise" baseFrequency="0.5" numOctaves="27" result="noise" />
+                  <feColorMatrix type="saturate" values="0" in="noise" result="gray" />
+                  <feComposite in="gray" in2="SourceGraphic" operator="in" />
+                </filter>
+              </defs>
+              <circle cx="52" cy="48" r="36.5" fill="url(#kgf-b-cue)" stroke="#676767" stroke-width="7" filter="url(#ksf-b-cue)" />
+              <circle class="knob-noise" cx="52" cy="48" r="32" fill="#808080" filter="url(#kntex-b-cue)" opacity="1" />
+              <text
+                class="knob-label-text"
+                x="49"
+                y="48"
+                text-anchor="middle"
+                dominant-baseline="central"
+                font-size="16"
+                font-weight="700"
+                fill="#53535380"
+                font-family="system-ui,-apple-system,sans-serif">
+                +30
+              </text>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="dcd-grill">
+        <div class="grill-bar"></div>
+        <div class="grill-bar grill-progress" id="grill-b">
+          <div class="grill-seg-elapsed"></div>
+          <div class="grill-seg-sliver"></div>
+          <div class="grill-seg-rem"></div>
+          <input type="range" class="grill-seek" id="seek-b" min="0" max="100" step="0.1" value="0" />
+        </div>
+        <div class="grill-bar"></div>
+      </div>
+
+      <div class="btn-labels">
+        <div class="btn-label-item btn-lbl-browse">browse<span class="btn-icon">&#x23CF;&#xFE0E;</span></div>
+        <div class="btn-label-item btn-lbl-back">prev<span class="btn-icon">&#x23EE;&#xFE0E;</span></div>
+        <div class="btn-label-item btn-lbl-next">next<span class="btn-icon">&#x23ED;&#xFE0E;</span></div>
+        <div class="btn-label-item btn-lbl-play">play<span class="btn-icon">&#x25B6;&#xFE0E;</span></div>
+        <div class="btn-label-item btn-lbl-stop">stop<span class="btn-icon">&#x23F9;&#xFE0E;</span></div>
+        <div class="btn-label-item btn-lbl-pause">pause<span class="btn-icon">&#x23F8;&#xFE0E;</span></div>
+      </div>
+
+      <div class="btn-actions">
+        <button class="dcd-btn dcd-btn-browse" id="btn-queue-b">
+          <div class="btn-inner">
+            <div class="btn-color-fade" style="--btn-clr: rgba(0, 192, 232, 0.79)"></div>
+            <div class="btn-color-pure" style="--btn-clr: #00c0e8"></div>
+            <div class="btn-top-edge"></div>
+            <div class="btn-face"></div>
+            <div class="btn-bot-edge"></div>
+          </div>
+        </button>
+        <button class="dcd-btn dcd-btn-back" id="btn-b-prev">
+          <div class="btn-inner">
+            <div class="btn-color-fade" style="--btn-clr: rgba(203, 48, 224, 0.57)"></div>
+            <div class="btn-color-pure" style="--btn-clr: #cb30e0"></div>
+            <div class="btn-top-edge"></div>
+            <div class="btn-face"></div>
+            <div class="btn-bot-edge"></div>
+          </div>
+        </button>
+        <button class="dcd-btn dcd-btn-next" id="btn-b-next">
+          <div class="btn-inner">
+            <div class="btn-color-fade" style="--btn-clr: rgba(203, 48, 224, 0.57)"></div>
+            <div class="btn-color-pure" style="--btn-clr: #cb30e0"></div>
+            <div class="btn-top-edge"></div>
+            <div class="btn-face"></div>
+            <div class="btn-bot-edge"></div>
+          </div>
+        </button>
+        <button class="dcd-btn dcd-btn-play" id="btn-b-play">
+          <div class="btn-inner">
+            <div class="btn-color-fade" style="--btn-clr: rgba(52, 199, 89, 0.62)"></div>
+            <div class="btn-color-pure" style="--btn-clr: #34c759"></div>
+            <div class="btn-top-edge"></div>
+            <div class="btn-face"></div>
+            <div class="btn-bot-edge"></div>
+          </div>
+        </button>
+        <button class="dcd-btn dcd-btn-stop" id="btn-b-stop">
+          <div class="btn-inner">
+            <div class="btn-color-fade" style="--btn-clr: rgba(255, 141, 40, 0.78)"></div>
+            <div class="btn-color-pure" style="--btn-clr: #ff8d28"></div>
+            <div class="btn-top-edge"></div>
+            <div class="btn-face"></div>
+            <div class="btn-bot-edge"></div>
+          </div>
+        </button>
+        <button class="dcd-btn dcd-btn-pause" id="btn-b-pause">
+          <div class="btn-inner">
+            <div class="btn-color-fade" style="--btn-clr: rgba(255, 204, 0, 0.95)"></div>
+            <div class="btn-color-pure" style="--btn-clr: #ffcc00"></div>
+            <div class="btn-top-edge"></div>
+            <div class="btn-face"></div>
+            <div class="btn-bot-edge"></div>
+          </div>
+        </button>
+      </div>
+    </section>
+
+    <audio id="audio-a" preload="metadata"></audio>
+    <audio id="audio-b" preload="metadata"></audio>
+
+    <!-- Browser overlay -->
+    <div id="browser" class="hidden">
+      <div class="overlay-navbar">
+        <div class="nav-spacer" aria-hidden="true"></div>
+        <div id="browser-crumb" class="nav-title"></div>
+        <div class="nav-spacer" aria-hidden="true"></div>
+      </div>
+      <div id="browser-items"></div>
+      <div class="qp-action-labels" aria-hidden="true">
+        <div class="qp-action-label-item">back</div>
+        <div class="qp-action-label-item">add</div>
+      </div>
+      <div id="browser-action-bar">
+        <button id="btn-browser-done" class="btn-browser-done overlay-btn overlay-btn-neutral" aria-label="back">
+          <div class="overlay-btn-stack" aria-hidden="true">
+            <div class="overlay-btn-color-fade"></div>
+            <div class="overlay-btn-color-pure"></div>
+            <div class="overlay-btn-top-edge"></div>
+            <div class="overlay-btn-face"></div>
+            <div class="overlay-btn-bot-edge"></div>
+          </div>
+        </button>
+        <button id="btn-browser-action" class="btn-primary btn-load overlay-btn overlay-btn-green" aria-label="add">
+          <div class="overlay-btn-stack" aria-hidden="true">
+            <div class="overlay-btn-color-fade"></div>
+            <div class="overlay-btn-color-pure"></div>
+            <div class="overlay-btn-top-edge"></div>
+            <div class="overlay-btn-face"></div>
+            <div class="overlay-btn-bot-edge"></div>
+          </div>
+        </button>
+      </div>
+    </div>
+
+    <!-- Queue panel overlay -->
+    <div id="queue-panel" class="hidden">
+      <div class="overlay-navbar">
+        <div class="nav-spacer" aria-hidden="true"></div>
+        <span id="qp-title" class="nav-title"></span>
+        <div class="nav-spacer" aria-hidden="true"></div>
+      </div>
+      <div id="qp-items"></div>
+      <div class="qp-summary">
+        <span id="qp-count" class="qp-summary-stat"></span>
+        <span id="qp-total-dur" class="qp-summary-stat"></span>
+      </div>
+      <div class="qp-action-labels" aria-hidden="true">
+        <div class="qp-action-label-item">close</div>
+        <div class="qp-action-label-item">clear</div>
+        <div class="qp-action-label-item">load</div>
+      </div>
+      <div class="qp-actions">
+        <button id="btn-qp-close" class="btn-qp-close overlay-btn overlay-btn-neutral" aria-label="close">
+          <div class="overlay-btn-stack" aria-hidden="true">
+            <div class="overlay-btn-color-fade"></div>
+            <div class="overlay-btn-color-pure"></div>
+            <div class="overlay-btn-top-edge"></div>
+            <div class="overlay-btn-face"></div>
+            <div class="overlay-btn-bot-edge"></div>
+          </div>
+        </button>
+        <button id="btn-qp-clear" class="btn-qp-clear overlay-btn overlay-btn-red" aria-label="clear">
+          <div class="overlay-btn-stack" aria-hidden="true">
+            <div class="overlay-btn-color-fade"></div>
+            <div class="overlay-btn-color-pure"></div>
+            <div class="overlay-btn-top-edge"></div>
+            <div class="overlay-btn-face"></div>
+            <div class="overlay-btn-bot-edge"></div>
+          </div>
+        </button>
+        <button id="btn-qp-add" class="btn-primary overlay-btn overlay-btn-green" aria-label="load">
+          <div class="overlay-btn-stack" aria-hidden="true">
+            <div class="overlay-btn-color-fade"></div>
+            <div class="overlay-btn-color-pure"></div>
+            <div class="overlay-btn-top-edge"></div>
+            <div class="overlay-btn-face"></div>
+            <div class="overlay-btn-bot-edge"></div>
+          </div>
+        </button>
+      </div>
+    </div>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,1199 @@
+// ─── DOM refs ─────────────────────────────────────────────────────────────────
+
+const audioA      = document.getElementById('audio-a');
+const audioB      = document.getElementById('audio-b');
+const btnAPlay    = document.getElementById('btn-a-play');
+const btnAPause   = document.getElementById('btn-a-pause');
+const btnAPrev    = document.getElementById('btn-a-prev');
+const btnANext    = document.getElementById('btn-a-next');
+const btnAStop    = document.getElementById('btn-a-stop');
+const btnACue     = document.getElementById('btn-a-cue');
+const btnARev     = document.getElementById('btn-a-rev');
+const titleA      = document.getElementById('title-a');
+const trackCountA = document.getElementById('track-count-a');
+const queueTimeA  = document.getElementById('queue-time-a');
+const artA        = document.getElementById('art-a');
+const artAPh      = document.getElementById('art-a-ph');
+const btnBPlay    = document.getElementById('btn-b-play');
+const btnBPause   = document.getElementById('btn-b-pause');
+const btnBPrev    = document.getElementById('btn-b-prev');
+const btnBNext    = document.getElementById('btn-b-next');
+const btnBStop    = document.getElementById('btn-b-stop');
+const btnBRev     = document.getElementById('btn-b-rev');
+const btnBCue     = document.getElementById('btn-b-cue');
+const titleB      = document.getElementById('title-b');
+const trackCountB = document.getElementById('track-count-b');
+const queueTimeB  = document.getElementById('queue-time-b');
+const artB        = document.getElementById('art-b');
+const artBPh      = document.getElementById('art-b-ph');
+const btnQueueA   = document.getElementById('btn-queue-a');
+const btnQueueB   = document.getElementById('btn-queue-b');
+
+const seekA  = document.getElementById('seek-a');
+const seekB  = document.getElementById('seek-b');
+const grillA = document.getElementById('grill-a');
+const grillB = document.getElementById('grill-b');
+
+const queuePanel = document.getElementById('queue-panel');
+const qpTitle    = document.getElementById('qp-title');
+const qpItems    = document.getElementById('qp-items');
+const qpSummary  = queuePanel.querySelector('.qp-summary');
+const qpCount    = document.getElementById('qp-count');
+const qpTotalDur = document.getElementById('qp-total-dur');
+const btnQpClear    = document.getElementById('btn-qp-clear');
+const btnQpAdd   = document.getElementById('btn-qp-add');
+const btnQpClose = document.getElementById('btn-qp-close');
+
+const browser          = document.getElementById('browser');
+const browserCrumb     = document.getElementById('browser-crumb');
+const browserItems     = document.getElementById('browser-items');
+const browserActionBar = document.getElementById('browser-action-bar');
+const btnBrowserDone   = document.getElementById('btn-browser-done');
+const btnBrowserAction = document.getElementById('btn-browser-action');
+const levelKnobPointer = document.getElementById('level-knob-pointer');
+const levelKnobNoise   = document.getElementById('level-knob-noise');
+const levelKnobWrap    = document.querySelector('.level-knob-wrap');
+const meterElA         = document.getElementById('meter-a');
+const meterElB         = document.getElementById('meter-b');
+
+const LEVEL_KNOB = Object.freeze({
+  minAngle: -135,
+  maxAngle: 135,
+  centerX: 130.5,
+  centerY: 126.5,
+});
+
+// ─── Web Audio (single AudioContext — iOS dual-stream architecture) ───────────
+
+let audioCtx, gainNodeA, gainNodeB;
+let analyserA, analyserB, meterStateA, meterStateB;
+let mixBalance = 0;
+let resumeA = false, resumeB = false;
+
+function initAudioContext() {
+  if (audioCtx) return;
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+  const srcA = audioCtx.createMediaElementSource(audioA);
+  const srcB = audioCtx.createMediaElementSource(audioB);
+  gainNodeA = audioCtx.createGain();
+  gainNodeB = audioCtx.createGain();
+  srcA.connect(gainNodeA); gainNodeA.connect(audioCtx.destination);
+  srcB.connect(gainNodeB); gainNodeB.connect(audioCtx.destination);
+  applyMix(mixBalance);
+
+  analyserA = audioCtx.createAnalyser(); analyserA.fftSize = 2048;
+  analyserB = audioCtx.createAnalyser(); analyserB.fftSize = 2048;
+  gainNodeA.connect(analyserA);
+  gainNodeB.connect(analyserB);
+  meterStateA = { buf: new Float32Array(2048), rms: 0, peak: 0, peakAt: 0 };
+  meterStateB = { buf: new Float32Array(2048), rms: 0, peak: 0, peakAt: 0 };
+
+  // Inaudible oscillator keeps audio graph alive when both tracks are silent
+  const osc = audioCtx.createOscillator();
+  const oscGain = audioCtx.createGain();
+  oscGain.gain.value = 0.00001;
+  osc.connect(oscGain); oscGain.connect(audioCtx.destination);
+  osc.start();
+
+  audioCtx.onstatechange = () => {
+    const state = audioCtx.state;
+    if (state === 'interrupted' || state === 'suspended') {
+      const pa = !audioA.paused, pb = !audioB.paused;
+      if (pa || pb) {
+        resumeA = pa; resumeB = pb;
+        audioA.pause(); audioB.pause();
+      }
+    }
+  };
+}
+
+async function resumeWithFade() {
+  if (!audioCtx || audioCtx.state === 'running') return;
+  gainNodeA.gain.cancelScheduledValues(audioCtx.currentTime);
+  gainNodeB.gain.cancelScheduledValues(audioCtx.currentTime);
+  gainNodeA.gain.setValueAtTime(0, audioCtx.currentTime);
+  gainNodeB.gain.setValueAtTime(0, audioCtx.currentTime);
+  try {
+    await Promise.race([audioCtx.resume(), new Promise(r => setTimeout(r, 500))]);
+  } catch (e) {}
+  const t  = audioCtx.currentTime;
+  const mx = (mixBalance + 1) / 2;
+  gainNodeA.gain.linearRampToValueAtTime(Math.cos(mx * Math.PI / 2), t + 0.25);
+  gainNodeB.gain.linearRampToValueAtTime(Math.sin(mx * Math.PI / 2), t + 0.25);
+}
+
+// ─── Meter ────────────────────────────────────────────────────────────────────
+
+const DB_FLOOR     = -48; // visual sensitivity trim — narrower floor makes mix-knob changes more visible on meter
+const PEAK_HOLD_MS = 1500;
+const PEAK_DECAY   = 1 / 90; // display units per frame; ~1.5s fall at 60fps
+
+function dbToPos(amplitude) {
+  if (amplitude <= 0) return 0;
+  const db = 20 * Math.log10(amplitude);
+  return Math.max(0, Math.min(1, (db - DB_FLOOR) / -DB_FLOOR));
+}
+
+function tickMeter(analyser, state, el, now, cap) {
+  analyser.getFloatTimeDomainData(state.buf);
+  const n = state.buf.length;
+  let sum = 0, instPeak = 0;
+  for (let i = 0; i < n; i++) {
+    const v = Math.abs(state.buf[i]);
+    if (v > instPeak) instPeak = v;
+    sum += v * v;
+  }
+  const rmsPos  = dbToPos(Math.sqrt(sum / n));
+  const peakPos = dbToPos(instPeak);
+
+  const k = rmsPos > state.rms ? 0.6 : 0.08;
+  state.rms += (rmsPos - state.rms) * k;
+
+  if (peakPos >= state.peak) {
+    state.peak   = peakPos;
+    state.peakAt = now;
+  } else if (now - state.peakAt > PEAK_HOLD_MS) {
+    state.peak = Math.max(state.rms, state.peak - PEAK_DECAY);
+  }
+
+  const showCap = cap >= 0;
+  el.classList.toggle('knob-active', showCap);
+  el.style.setProperty('--mr', state.rms.toFixed(4));
+  el.style.setProperty('--mp', (showCap ? cap : state.peak).toFixed(4));
+}
+
+function meterLoop() {
+  requestAnimationFrame(meterLoop);
+  if (!audioCtx || document.hidden) return;
+  const now      = performance.now();
+  const capActive = now < knobActiveUntil;
+  let capA = -1, capB = -1;
+  if (capActive) {
+    const t = (mixBalance + 1) / 2;
+    capA = dbToPos(Math.cos(t * Math.PI / 2));
+    capB = dbToPos(Math.sin(t * Math.PI / 2));
+  }
+  tickMeter(analyserA, meterStateA, meterElA, now, capA);
+  tickMeter(analyserB, meterStateB, meterElB, now, capB);
+}
+
+// ─── Player state ─────────────────────────────────────────────────────────────
+
+let queueA      = []; // [{ root, folder, files:[], name }]
+let flatTracksA = []; // [{ queueIdx, root, file }]
+let trackIdxA   = 0;
+let seekingA    = false;
+// stopFlagA/B: set by the stop handler before calling audio.pause().
+// iOS Safari fires the pause event asynchronously, so we cannot call
+// setPlayerButtons('idle') in the same tick as pause(). The flag lets
+// the pause listener resolve to 'idle' instead of 'paused'.
+let stopFlagA   = false;
+
+let queueB      = [];
+let flatTracksB = [];
+let trackIdxB   = 0;
+let seekingB    = false;
+let stopFlagB   = false;
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
+function formatTime(sec) {
+  if (!isFinite(sec) || sec < 0) return '0:00';
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = Math.floor(sec % 60);
+  if (h > 0) return `${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+  return `${m}:${String(s).padStart(2,'0')}`;
+}
+
+function baseName(file) {
+  return file.split('/').pop().replace(/\.[^.]+$/, '');
+}
+
+function audioUrl(root, filePath) {
+  return `/audio?root=${encodeURIComponent(root)}&path=${encodeURIComponent(filePath)}`;
+}
+
+function metaUrl(root, filePath) {
+  return `/metadata?root=${encodeURIComponent(root)}&path=${encodeURIComponent(filePath)}`;
+}
+
+function artUrl(root, filePath) {
+  return `/albumart?root=${encodeURIComponent(root)}&path=${encodeURIComponent(filePath)}`;
+}
+
+function setPlaybackState(state) {
+  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = state;
+}
+
+async function apiFetch(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${r.status} ${url}`);
+  return r.json();
+}
+
+// Player latch states:
+//   'playing' — play btn pressed,  pause btn clear
+//   'paused'  — pause btn pressed, play btn clear
+//   'idle'    — both clear (stop pressed, or queue cleared)
+function setPlayerButtons(player, state) {
+  const playBtn  = player === 'a' ? btnAPlay  : btnBPlay;
+  const pauseBtn = player === 'a' ? btnAPause : btnBPause;
+  playBtn.classList.toggle('btn-pressed',  state === 'playing');
+  pauseBtn.classList.toggle('btn-pressed', state === 'paused');
+}
+
+function toNormalized(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.min(1, Math.max(0, n));
+}
+
+// ─── Mix knob ─────────────────────────────────────────────────────────────────
+
+function applyMix(balance) {
+  const t  = (balance + 1) / 2;
+  const gA = Math.cos(t * Math.PI / 2);
+  const gB = Math.sin(t * Math.PI / 2);
+  if (gainNodeA) gainNodeA.gain.value = gA;
+  if (gainNodeB) gainNodeB.gain.value = gB;
+}
+
+function updateKnobPointer(balance) {
+  if (!levelKnobPointer) return;
+  const angle = balance * 135;
+  const t = `rotate(${angle.toFixed(2)} ${LEVEL_KNOB.centerX} ${LEVEL_KNOB.centerY})`;
+  levelKnobPointer.setAttribute('transform', t);
+  if (levelKnobNoise) levelKnobNoise.style.transform = `rotate(${angle.toFixed(2)}deg)`;
+}
+
+const KNOB_SENSITIVITY = 0.008;
+let knobDragStartY = 0, knobDragStartMix = 0, knobDragging = false;
+let knobActiveUntil = 0;
+
+function onKnobDown(e) {
+  e.preventDefault();
+  levelKnobWrap.setPointerCapture(e.pointerId);
+  levelKnobWrap.classList.add('knob-dragging');
+  knobDragStartY   = e.clientY;
+  knobDragStartMix = mixBalance;
+  knobDragging     = true;
+  knobActiveUntil  = performance.now() + 1500;
+}
+
+function onKnobMove(e) {
+  if (!knobDragging) return;
+  const dy = knobDragStartY - e.clientY;
+  mixBalance = Math.max(-1, Math.min(1, knobDragStartMix + dy * KNOB_SENSITIVITY));
+  applyMix(mixBalance);
+  updateKnobPointer(mixBalance);
+  knobActiveUntil = performance.now() + 1500;
+}
+
+function onKnobUp() {
+  if (!knobDragging) return;
+  levelKnobWrap.classList.remove('knob-dragging');
+  knobDragging = false;
+}
+
+levelKnobWrap.addEventListener('pointerdown',   onKnobDown, { passive: false });
+levelKnobWrap.addEventListener('pointermove',   onKnobMove);
+levelKnobWrap.addEventListener('pointerup',     onKnobUp);
+levelKnobWrap.addEventListener('pointercancel', onKnobUp);
+
+
+function updateSeekVisualA(frac) {
+  grillA.style.setProperty('--sp', frac ?? (audioA.duration ? audioA.currentTime / audioA.duration : 0));
+}
+
+function updateSeekVisualB(frac) {
+  grillB.style.setProperty('--sp', frac ?? (audioB.duration ? audioB.currentTime / audioB.duration : 0));
+}
+
+function smartShorten(names) {
+  if (names.length <= 1) return [...names];
+  let prefix = names[0];
+  for (const name of names.slice(1)) {
+    while (prefix && !name.startsWith(prefix)) {
+      const i = prefix.lastIndexOf(' ');
+      prefix = i > 0 ? prefix.slice(0, i) : '';
+    }
+    if (!prefix) break;
+  }
+  if (prefix.length < 5) return [...names];
+  return names.map(n => {
+    const stripped = n.slice(prefix.length).replace(/^[\s\-_:]+/, '').trim();
+    return stripped.length >= 2 ? stripped : n;
+  });
+}
+
+// ─── Metadata cache ───────────────────────────────────────────────────────────
+
+const metaCache = new Map();
+
+async function prefetchMetadata(root, filePath) {
+  const key = metaUrl(root, filePath);
+  if (metaCache.has(key)) return metaCache.get(key);
+  try {
+    const r = await fetch(key);
+    const data = r.ok ? await r.json() : {};
+    metaCache.set(key, data);
+    return data;
+  } catch { return {}; }
+}
+
+// ─── Album art ────────────────────────────────────────────────────────────────
+
+function updateAlbumArt(imgEl, phEl, root, file) {
+  const url = artUrl(root, file);
+  const img = new Image();
+  img.onload = () => {
+    imgEl.src = url;
+    imgEl.classList.remove('hidden');
+    phEl.classList.add('hidden');
+  };
+  img.onerror = () => {
+    imgEl.classList.add('hidden');
+    phEl.classList.remove('hidden');
+  };
+  img.src = url;
+}
+
+function clearAlbumArt(imgEl, phEl) {
+  imgEl.classList.add('hidden');
+  phEl.classList.remove('hidden');
+  imgEl.src = '';
+}
+
+// ─── Queue total duration ─────────────────────────────────────────────────────
+
+function calcQueueDuration(flatTracks) {
+  let total = 0;
+  for (const t of flatTracks) {
+    const meta = metaCache.get(metaUrl(t.root, t.file));
+    if (isFinite(meta?.duration)) total += meta.duration;
+  }
+  return total;
+}
+
+function calcQueuePosition(flatTracks, activeIdx, currentTime) {
+  let pos = 0;
+  for (let i = 0; i < activeIdx; i++) {
+    const meta = metaCache.get(metaUrl(flatTracks[i].root, flatTracks[i].file));
+    if (isFinite(meta?.duration)) pos += meta.duration;
+  }
+  return pos + (currentTime || 0);
+}
+
+function updateQueueTimeA() {
+  if (!flatTracksA.length) { queueTimeA.textContent = ''; return; }
+  const total = calcQueueDuration(flatTracksA);
+  if (!total) { queueTimeA.textContent = ''; return; }
+  const pos = calcQueuePosition(flatTracksA, trackIdxA, audioA.currentTime);
+  queueTimeA.textContent = `${formatTime(pos)} of ${formatTime(total)}`;
+}
+
+function updateQueueTimeB() {
+  if (!flatTracksB.length) { queueTimeB.textContent = ''; return; }
+  const total = calcQueueDuration(flatTracksB);
+  if (!total) { queueTimeB.textContent = ''; return; }
+  const pos = calcQueuePosition(flatTracksB, trackIdxB, audioB.currentTime);
+  queueTimeB.textContent = `${formatTime(pos)} of ${formatTime(total)}`;
+}
+
+// ─── Player A — Audiobook ─────────────────────────────────────────────────────
+
+function buildFlatTracksA() {
+  flatTracksA = [];
+  queueA.forEach((item, qi) => {
+    item.files.forEach(file => flatTracksA.push({ queueIdx: qi, root: item.root, file }));
+  });
+}
+
+function updateTitleA() {
+  titleA.textContent = flatTracksA.length
+    ? queueA[flatTracksA[trackIdxA].queueIdx].name
+    : 'No book loaded';
+}
+
+function updateTrackCountA() {
+  trackCountA.textContent = flatTracksA.length
+    ? `[1] Track ${trackIdxA + 1} of ${flatTracksA.length}`
+    : '';
+}
+
+async function addToQueueA(root, folder) {
+  const { files } = await apiFetch(`/files?root=${encodeURIComponent(root)}&path=${encodeURIComponent(folder)}`);
+  if (!files.length) return;
+  queueA.push({ root, folder, files, name: folder.split('/').pop() });
+  buildFlatTracksA();
+  updateTitleA();
+  updateTrackCountA();
+  if (queuePanelMode === 'a') renderQueuePanel('a');
+  if (!audioA.src) playTrackA(0, false);
+  saveNow();
+}
+
+function clearQueueA() {
+  queueA = []; flatTracksA = []; trackIdxA = 0;
+  audioA.pause(); audioA.src = '';
+  setPlayerButtons('a', 'idle');
+  clearAlbumArt(artA, artAPh);
+  updateTitleA();
+  updateTrackCountA();
+  queueTimeA.textContent = '';
+  if (queuePanelMode === 'a') renderQueuePanel('a');
+  saveNow();
+}
+
+function playTrackA(flatIdx, autoplay = true) {
+  if (flatIdx < 0 || flatIdx >= flatTracksA.length) return;
+  trackIdxA = flatIdx;
+  const { root, file } = flatTracksA[flatIdx];
+  audioA.src = audioUrl(root, file);
+  audioA.load();
+  if (autoplay) audioA.play();
+  updateTitleA();
+  updateTrackCountA();
+  updateAlbumArt(artA, artAPh, root, file);
+  refreshQueuePanelActive('a');
+  updateMediaSession();
+}
+
+function advanceA() {
+  if (!flatTracksA.length) return;
+  if (trackIdxA < flatTracksA.length - 1) {
+    playTrackA(trackIdxA + 1);
+    saveNow();
+  } else {
+    audioA.pause(); audioB.pause();
+    setPlayerButtons('a', 'idle');
+    setPlaybackState('paused');
+    saveNow();
+  }
+}
+
+function rewindA() {
+  if (!flatTracksA.length) return;
+  if (audioA.currentTime > 5) {
+    audioA.currentTime = Math.max(0, audioA.currentTime - 30);
+  } else if (trackIdxA > 0) {
+    playTrackA(trackIdxA - 1);
+  }
+}
+
+// ─── Player B — Music ─────────────────────────────────────────────────────────
+
+function buildFlatTracksB() {
+  flatTracksB = [];
+  queueB.forEach((item, qi) => {
+    item.files.forEach(file => flatTracksB.push({ queueIdx: qi, root: item.root, file }));
+  });
+}
+
+function updateTitleB() {
+  titleB.textContent = flatTracksB.length
+    ? queueB[flatTracksB[trackIdxB].queueIdx].name
+    : 'No music queued';
+}
+
+function updateTrackCountB() {
+  trackCountB.textContent = flatTracksB.length
+    ? `[2] Track ${trackIdxB + 1} of ${flatTracksB.length}`
+    : '';
+}
+
+async function addToQueueB(root, folder) {
+  const { files } = await apiFetch(`/files?root=${encodeURIComponent(root)}&path=${encodeURIComponent(folder)}`);
+  if (!files.length) return;
+  queueB.push({ root, folder, files, name: folder.split('/').pop() });
+  buildFlatTracksB();
+  updateTitleB();
+  updateTrackCountB();
+  if (queuePanelMode === 'b') renderQueuePanel('b');
+  if (!audioB.src) playTrackB(0, false);
+  saveNow();
+}
+
+function clearQueueB() {
+  queueB = []; flatTracksB = []; trackIdxB = 0;
+  audioB.pause(); audioB.src = '';
+  setPlayerButtons('b', 'idle');
+  clearAlbumArt(artB, artBPh);
+  updateTitleB();
+  updateTrackCountB();
+  queueTimeB.textContent = '';
+  if (queuePanelMode === 'b') renderQueuePanel('b');
+  saveNow();
+}
+
+function playTrackB(flatIdx, autoplay = true) {
+  if (flatIdx < 0 || flatIdx >= flatTracksB.length) return;
+  trackIdxB = flatIdx;
+  const { root, file } = flatTracksB[flatIdx];
+  audioB.src = audioUrl(root, file);
+  audioB.load();
+  if (autoplay) audioB.play();
+  updateTitleB();
+  updateTrackCountB();
+  updateAlbumArt(artB, artBPh, root, file);
+  refreshQueuePanelActive('b');
+}
+
+function advanceB() {
+  if (!flatTracksB.length) return;
+  playTrackB((trackIdxB + 1) % flatTracksB.length);
+  saveNow();
+}
+
+// ─── Queue panel ──────────────────────────────────────────────────────────────
+
+let queuePanelMode    = null;
+let browseSourceQueue = null;
+let panelRenderKey    = 0;
+
+function openQueuePanel(mode) {
+  queuePanelMode = mode;
+  renderQueuePanel(mode);
+  queuePanel.classList.remove('hidden');
+}
+
+function closeQueuePanel() {
+  queuePanel.classList.add('hidden');
+  queuePanelMode = null;
+}
+
+function openAddFromQueue() {
+  const mode = queuePanelMode;
+  if (!mode) return;
+  browseSourceQueue = mode;
+  closeQueuePanel();
+  openBrowser(mode === 'a' ? 'deck-1' : 'deck-2');
+}
+
+function renderQueuePanel(mode) {
+  panelRenderKey++;
+  const myKey = panelRenderKey;
+
+  const queue      = mode === 'a' ? queueA : queueB;
+  const flatTracks = mode === 'a' ? flatTracksA : flatTracksB;
+  const activeIdx  = mode === 'a' ? trackIdxA : trackIdxB;
+
+  qpTitle.textContent = mode === 'a' ? 'Deck 1' : 'Deck 2';
+  qpItems.innerHTML = '';
+  qpItems.onclick = null;
+  qpItems.classList.remove('qp-items-empty');
+  qpSummary.classList.remove('hidden');
+
+  if (!flatTracks.length) {
+    qpItems.innerHTML = '<div class="queue-empty">Nothing queued yet.<br>Tap Select to browse your library.</div>';
+    qpItems.classList.add('qp-items-empty');
+    qpItems.onclick = () => openAddFromQueue();
+    qpSummary.classList.add('hidden');
+    qpCount.textContent = '';
+    qpTotalDur.textContent = '';
+    return;
+  }
+
+  const durArray = new Array(flatTracks.length).fill(NaN);
+  let flatOffset = 0;
+
+  qpCount.textContent = `Track ${activeIdx + 1} of ${flatTracks.length}`;
+  qpTotalDur.textContent = '—';
+
+  queue.forEach(album => {
+    const albumFlatOffset = flatOffset; // capture before async callbacks can see mutated value
+
+    const sectionHdr = document.createElement('div');
+    sectionHdr.className = 'track-item section-header';
+    sectionHdr.textContent = album.name;
+    qpItems.appendChild(sectionHdr);
+
+    const filenames  = album.files.map(f => baseName(f));
+    const shortened  = smartShorten(filenames);
+    const albumMetas = new Array(album.files.length).fill(null);
+
+    album.files.forEach((file, localIdx) => {
+      const flatIdx  = flatOffset + localIdx;
+      const isActive = flatIdx === activeIdx;
+
+      const el = document.createElement('div');
+      el.className = 'track-item' + (isActive ? ' active' : '');
+      el.dataset.trackIdx = flatIdx;
+      el.dataset.localIdx = localIdx;
+
+      const numEl = document.createElement('span');
+      numEl.className = isActive ? 'track-num playing' : 'track-num';
+      numEl.textContent = isActive ? '▶' : (localIdx + 1);
+
+      const infoEl  = document.createElement('div');
+      infoEl.className = 'track-info';
+      const titleEl = document.createElement('span');
+      titleEl.className = 'track-title';
+      titleEl.textContent = shortened[localIdx];
+      const artistEl = document.createElement('span');
+      artistEl.className = 'track-artist';
+      infoEl.append(titleEl, artistEl);
+
+      const durEl = document.createElement('span');
+      durEl.className = 'track-dur';
+      durEl.textContent = '—';
+
+      el.append(numEl, infoEl, durEl);
+      el.addEventListener('click', () => {
+        initAudioContext();
+        const play = mode === 'a'
+          ? () => resumeWithFade().then(() => playTrackA(flatIdx))
+          : () => resumeWithFade().then(() => playTrackB(flatIdx));
+        play();
+        closeQueuePanel();
+      });
+      qpItems.appendChild(el);
+
+      // Pre-populate synchronously from warm cache so durations show immediately on re-open
+      const warm = metaCache.get(metaUrl(album.root, file));
+      if (warm) {
+        albumMetas[localIdx] = warm;
+        if (warm.title)  titleEl.textContent = warm.title;
+        if (!isActive && warm.trackNo) numEl.textContent = warm.trackNo;
+        if (warm.artist) artistEl.textContent = warm.artist;
+        if (isFinite(warm.duration)) {
+          durEl.textContent = formatTime(warm.duration);
+          durArray[flatIdx] = warm.duration;
+        }
+      }
+
+      prefetchMetadata(album.root, file).then(meta => {
+        if (panelRenderKey !== myKey) return;
+        albumMetas[localIdx] = meta;
+
+        if (meta.title)  titleEl.textContent = meta.title;
+        if (!isActive && meta.trackNo) numEl.textContent = meta.trackNo;
+        if (meta.artist) artistEl.textContent = meta.artist;
+
+        if (isFinite(meta.duration)) {
+          durEl.textContent = formatTime(meta.duration);
+          durArray[flatIdx] = meta.duration;
+        }
+
+        const knownTotal = durArray.reduce((s, x) => s + (isFinite(x) ? x : 0), 0);
+        if (knownTotal > 0) {
+          qpTotalDur.textContent = formatTime(knownTotal);
+          if (mode === 'a') updateQueueTimeA(); else updateQueueTimeB();
+        }
+
+        if (albumMetas.every(m => m !== null)) {
+          const artists    = albumMetas.map(m => m.artist).filter(Boolean);
+          const sectionArt = (artists.length > 0 && new Set(artists).size === 1) ? artists[0] : null;
+          const albumName  = albumMetas.find(m => m.album)?.album || album.name;
+          sectionHdr.textContent = sectionArt ? `${albumName}  ·  ${sectionArt}` : albumName;
+
+          albumMetas.forEach((m, i) => {
+            const trackEl = qpItems.querySelector(`[data-track-idx="${albumFlatOffset + i}"]`);
+            if (!trackEl) return;
+            const aEl = trackEl.querySelector('.track-artist');
+            if (aEl) aEl.textContent = sectionArt ? '' : (m.artist || '');
+          });
+        }
+      }).catch(e => console.warn('queue panel metadata error:', album.root, file, e));
+    });
+
+    flatOffset += album.files.length;
+  });
+
+  // Recompute total from anything pre-populated synchronously from warm cache
+  const warmTotal = durArray.reduce((s, x) => s + (isFinite(x) ? x : 0), 0);
+  if (warmTotal > 0) {
+    qpTotalDur.textContent = formatTime(warmTotal);
+    if (mode === 'a') updateQueueTimeA(); else updateQueueTimeB();
+  }
+
+  const activeEl = qpItems.querySelector('.active');
+  if (activeEl) activeEl.scrollIntoView({ block: 'center' });
+}
+
+function refreshQueuePanelActive(mode) {
+  if (queuePanelMode !== mode) return;
+  const flatTracks = mode === 'a' ? flatTracksA : flatTracksB;
+  const activeIdx  = mode === 'a' ? trackIdxA : trackIdxB;
+
+  qpItems.querySelectorAll('[data-track-idx]').forEach(el => {
+    const flatIdx  = parseInt(el.dataset.trackIdx);
+    const localIdx = parseInt(el.dataset.localIdx);
+    const isActive = flatIdx === activeIdx;
+    el.classList.toggle('active', isActive);
+    const numEl = el.querySelector('.track-num');
+    if (!numEl) return;
+    if (isActive) {
+      numEl.classList.add('playing');
+      numEl.textContent = '▶';
+    } else {
+      numEl.classList.remove('playing');
+      const track  = flatTracks[flatIdx];
+      const cached = track ? metaCache.get(metaUrl(track.root, track.file)) : null;
+      numEl.textContent = cached?.trackNo || (localIdx + 1);
+    }
+  });
+
+  qpCount.textContent = flatTracks.length ? `Track ${activeIdx + 1} of ${flatTracks.length}` : '';
+}
+
+btnQueueA.addEventListener('click', () => openQueuePanel('a'));
+btnQueueB.addEventListener('click', () => openQueuePanel('b'));
+btnQpClose.addEventListener('click', closeQueuePanel);
+btnQpClear.addEventListener('click', () => {
+  if (queuePanelMode === 'a') clearQueueA(); else clearQueueB();
+});
+
+btnQpAdd.addEventListener('click', openAddFromQueue);
+
+// ─── Player A event listeners ─────────────────────────────────────────────────
+
+audioA.addEventListener('play', () => {
+  setPlayerButtons('a', 'playing');
+  setPlaybackState('playing');
+  updateMediaSession();
+});
+audioA.addEventListener('pause', () => {
+  // stopFlagA redirects to 'idle' when stop was pressed while playing.
+  const state = stopFlagA ? 'idle' : 'paused';
+  stopFlagA = false;
+  setPlayerButtons('a', state);
+  setPlaybackState('paused');
+  saveNow();
+});
+audioA.addEventListener('ended', advanceA);
+audioA.addEventListener('timeupdate', () => {
+  if (seekingA || !audioA.duration) return;
+  seekA.value = (audioA.currentTime / audioA.duration) * 100;
+  updateSeekVisualA();
+  updateQueueTimeA();
+  scheduleSave();
+});
+audioA.addEventListener('loadedmetadata', () => {
+  seekA.value = 0;
+  updateSeekVisualA(0);
+});
+
+btnAPlay.addEventListener('click', async () => {
+  if (!flatTracksA.length || !audioA.paused) return;
+  initAudioContext(); await resumeWithFade();
+  audioA.play();
+});
+btnAPause.addEventListener('click', async () => {
+  if (!flatTracksA.length) return;
+  if (audioA.paused) { initAudioContext(); await resumeWithFade(); audioA.play(); }
+  else audioA.pause();
+});
+btnAStop.addEventListener('click', () => {
+  // playing  → flag set; pause event will resolve to 'idle' not 'paused'
+  // paused   → audio already stopped; clear latch directly (no event fires)
+  // idle     → no-op
+  if (!audioA.paused) {
+    stopFlagA = true;
+    audioA.pause();
+  } else {
+    setPlayerButtons('a', 'idle');
+  }
+});
+btnAPrev.addEventListener('click', rewindA);
+btnANext.addEventListener('click', advanceA);
+btnARev.addEventListener('click', () => {
+  if (!flatTracksA.length) return;
+  audioA.currentTime = Math.max(0, audioA.currentTime - 30);
+});
+btnACue.addEventListener('click', () => {
+  if (!flatTracksA.length || !audioA.duration) return;
+  audioA.currentTime = Math.min(audioA.duration - 0.5, audioA.currentTime + 30);
+});
+
+btnBRev.addEventListener('click', () => {
+  if (!flatTracksB.length) return;
+  audioB.currentTime = Math.max(0, audioB.currentTime - 30);
+});
+btnBCue.addEventListener('click', () => {
+  if (!flatTracksB.length || !audioB.duration) return;
+  audioB.currentTime = Math.min(audioB.duration - 0.5, audioB.currentTime + 30);
+});
+
+// Small knob rotation — SVG transform attribute (rotate(angle, cx, cy)) instead of CSS transforms.
+// CSS transforms on filtered SVG elements with mix-blend-mode are composited into a bitmap on
+// iOS Safari before the transform is applied, making transform-origin unreliable.
+// rotate(angle, 52, 48) is unambiguous: (52, 48) is the knob circle center in the 104×104 viewBox.
+(function () {
+  function easeOutCubic(t)  { return 1 - Math.pow(1 - t, 3); }
+  function easeOutQuint(t)  { return 1 - Math.pow(1 - t, 5); }
+
+  const knobState = new WeakMap();
+
+  function animateKnob(btn, toAngle, duration, easingFn) {
+    const state = knobState.get(btn);
+    if (state.rafId) cancelAnimationFrame(state.rafId);
+    const fromAngle = state.angle;
+    const startTime = performance.now();
+    const noiseEl = btn.querySelector('.knob-noise');
+    const textEl  = btn.querySelector('.knob-label-text');
+
+    function frame(now) {
+      const t = Math.min((now - startTime) / duration, 1);
+      const angle = fromAngle + (toAngle - fromAngle) * easingFn(t);
+      const xform = `rotate(${angle.toFixed(3)}, 52, 48)`;
+      noiseEl.setAttribute('transform', xform);
+      textEl.setAttribute('transform',  xform);
+      state.angle = angle;
+      state.rafId = t < 1 ? requestAnimationFrame(frame) : null;
+    }
+    state.rafId = requestAnimationFrame(frame);
+  }
+
+  [btnARev, btnACue, btnBRev, btnBCue].forEach(btn => {
+    const target = btn.classList.contains('knob-rev') ? -75 : 75;
+    knobState.set(btn, { angle: 0, rafId: null });
+
+    btn.addEventListener('pointerdown', () => {
+      btn.classList.add('knob-pressed');
+      animateKnob(btn, target, 140, easeOutCubic);
+    });
+    btn.addEventListener('pointerup', () => {
+      btn.classList.remove('knob-pressed');
+      animateKnob(btn, 0, 1100, easeOutQuint);
+    });
+    btn.addEventListener('pointercancel', () => {
+      btn.classList.remove('knob-pressed');
+      animateKnob(btn, 0, 1100, easeOutQuint);
+    });
+  });
+}());
+
+// Physical tap animation for all deck + overlay buttons (press 60ms, return eases via CSS)
+document.querySelectorAll('.dcd-btn, .overlay-btn').forEach(btn => {
+  btn.addEventListener('pointerdown',   () => { if (!btn.disabled) btn.classList.add('btn-tapping'); });
+  btn.addEventListener('pointerup',     () => btn.classList.remove('btn-tapping'));
+  btn.addEventListener('pointercancel', () => btn.classList.remove('btn-tapping'));
+});
+
+seekA.addEventListener('input', () => {
+  seekingA = true;
+  const frac = seekA.value / 100;
+  updateSeekVisualA(frac);
+});
+seekA.addEventListener('change', () => {
+  audioA.currentTime = (seekA.value / 100) * (audioA.duration || 0);
+  seekingA = false;
+  saveNow();
+});
+
+// ─── Player B event listeners ─────────────────────────────────────────────────
+
+audioB.addEventListener('play', () => {
+  setPlayerButtons('b', 'playing');
+  setPlaybackState('playing');
+});
+audioB.addEventListener('pause', () => {
+  // stopFlagB redirects to 'idle' when stop was pressed while playing.
+  const state = stopFlagB ? 'idle' : 'paused';
+  stopFlagB = false;
+  setPlayerButtons('b', state);
+  saveNow();
+});
+audioB.addEventListener('ended', advanceB);
+audioB.addEventListener('timeupdate', () => {
+  if (seekingB || !audioB.duration) return;
+  seekB.value = (audioB.currentTime / audioB.duration) * 100;
+  updateSeekVisualB();
+  updateQueueTimeB();
+  scheduleSave();
+});
+audioB.addEventListener('loadedmetadata', () => {
+  seekB.value = 0;
+  updateSeekVisualB(0);
+});
+
+btnBPlay.addEventListener('click', async () => {
+  if (!flatTracksB.length || !audioB.paused) return;
+  initAudioContext(); await resumeWithFade();
+  audioB.play();
+});
+btnBPause.addEventListener('click', async () => {
+  if (!flatTracksB.length) return;
+  if (audioB.paused) { initAudioContext(); await resumeWithFade(); audioB.play(); }
+  else audioB.pause();
+});
+btnBStop.addEventListener('click', () => {
+  // playing  → flag set; pause event will resolve to 'idle' not 'paused'
+  // paused   → audio already stopped; clear latch directly (no event fires)
+  // idle     → no-op
+  if (!audioB.paused) {
+    stopFlagB = true;
+    audioB.pause();
+  } else {
+    setPlayerButtons('b', 'idle');
+  }
+});
+btnBPrev.addEventListener('click', () => {
+  if (trackIdxB > 0) playTrackB(trackIdxB - 1);
+});
+btnBNext.addEventListener('click', advanceB);
+
+seekB.addEventListener('input', () => {
+  seekingB = true;
+  const frac = seekB.value / 100;
+  updateSeekVisualB(frac);
+});
+seekB.addEventListener('change', () => {
+  audioB.currentTime = (seekB.value / 100) * (audioB.duration || 0);
+  seekingB = false;
+  saveNow();
+});
+
+// ─── iOS lock/unlock ──────────────────────────────────────────────────────────
+
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible' && audioCtx) {
+    await resumeWithFade();
+    setTimeout(() => {
+      if (resumeA) audioA.play(); else audioA.pause();
+      if (resumeB) audioB.play(); else audioB.pause();
+      resumeA = false; resumeB = false;
+    }, 100);
+  }
+});
+
+// ─── Browser panel ────────────────────────────────────────────────────────────
+
+let browseMode    = 'deck-1';
+let browseCurrent = { root: null, path: '' };
+let browseStack   = [];
+
+function openBrowser(mode) {
+  browseMode = mode;
+  browseStack = [];
+  browseCurrent = { root: null, path: '' };
+  browser.classList.remove('hidden');
+  renderBrowser();
+}
+
+function closeBrowser() {
+  browser.classList.add('hidden');
+}
+
+function backFromBrowser() {
+  const sourceQueue = browseSourceQueue;
+  browseSourceQueue = null;
+  closeBrowser();
+  if (sourceQueue) openQueuePanel(sourceQueue);
+}
+
+async function renderBrowser() {
+  browserItems.innerHTML = '<div class="browser-status">Loading…</div>';
+  browserActionBar.classList.remove('hidden');
+  btnBrowserAction.disabled = true;
+
+  if (browseCurrent.root === null) {
+    const roots = await apiFetch('/roots');
+    browserCrumb.textContent = 'Library';
+    browserItems.innerHTML = '';
+    roots.forEach(r => {
+      browserItems.appendChild(makeBrowserItem('📁', r.name, false, () => {
+        browseStack.push({ ...browseCurrent });
+        browseCurrent = { root: r.name, path: '' };
+        renderBrowser();
+      }));
+    });
+  } else {
+    const data = await apiFetch(
+      `/browse?root=${encodeURIComponent(browseCurrent.root)}&path=${encodeURIComponent(browseCurrent.path)}`
+    );
+    const parts = [browseCurrent.root, ...browseCurrent.path.split('/').filter(Boolean)];
+    browserCrumb.textContent = parts[parts.length - 1] || browseCurrent.root;
+    browserItems.innerHTML = '';
+
+    data.folders.forEach(name => {
+      browserItems.appendChild(makeBrowserItem('📁', name, false, () => {
+        browseStack.push({ ...browseCurrent });
+        browseCurrent = {
+          root: browseCurrent.root,
+          path: browseCurrent.path ? `${browseCurrent.path}/${name}` : name,
+        };
+        renderBrowser();
+      }));
+    });
+
+    data.files.forEach(name => browserItems.appendChild(makeBrowserItem('♪', baseName(name), true, null)));
+
+    btnBrowserAction.disabled = false;
+  }
+}
+
+function makeBrowserItem(icon, name, isFile, onClick) {
+  const el = document.createElement('div');
+  el.className = 'browser-item ' + (isFile ? 'is-file' : 'is-folder');
+
+  const iconEl = document.createElement('span');
+  iconEl.className = 'browser-item-icon';
+  iconEl.textContent = icon;
+
+  const nameEl = document.createElement('span');
+  nameEl.className = 'browser-item-name';
+  nameEl.textContent = name;
+
+  el.append(iconEl, nameEl);
+
+  if (!isFile) {
+    const chevronEl = document.createElement('span');
+    chevronEl.className = 'browser-item-chevron';
+    chevronEl.textContent = '›';
+    el.appendChild(chevronEl);
+  }
+
+  if (onClick) el.addEventListener('click', onClick);
+  return el;
+}
+
+btnBrowserDone.addEventListener('click', backFromBrowser);
+
+btnBrowserAction.addEventListener('click', async () => {
+  const { root, path } = browseCurrent;
+  if (!root) return;
+  const sourceQueue = browseSourceQueue; browseSourceQueue = null;
+  const addMode = browseMode;
+  closeBrowser();
+  if (addMode === 'deck-1') await addToQueueA(root, path);
+  else await addToQueueB(root, path);
+  if (sourceQueue) openQueuePanel(sourceQueue);
+});
+
+// ─── Media Session ────────────────────────────────────────────────────────────
+
+function updateMediaSession() {
+  if (!('mediaSession' in navigator)) return;
+  const track  = flatTracksA.length ? flatTracksA[trackIdxA] : null;
+  const title  = track ? baseName(track.file) : 'Dual Source Audio';
+  const artist = track ? queueA[track.queueIdx].name : '';
+  navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album: 'Dual Source Audio' });
+
+  navigator.mediaSession.setActionHandler('play', async () => {
+    await resumeWithFade();
+    if (resumeA) audioA.play();
+    if (resumeB) audioB.play();
+    if (!resumeA && !resumeB && flatTracksA.length) audioA.play();
+    setPlaybackState('playing');
+  });
+  navigator.mediaSession.setActionHandler('pause', () => {
+    audioA.pause(); audioB.pause();
+    resumeA = false; resumeB = false;
+    setPlaybackState('paused');
+  });
+  navigator.mediaSession.setActionHandler('nexttrack', advanceA);
+  navigator.mediaSession.setActionHandler('previoustrack', rewindA);
+}
+
+// ─── State persistence ────────────────────────────────────────────────────────
+
+let saveTimer = null;
+let lastSaved = 0;
+
+function scheduleSave() {
+  if (saveTimer) return;
+  const elapsed = Date.now() - lastSaved;
+  if (elapsed >= 5000) {
+    saveNow();
+  } else {
+    saveTimer = setTimeout(() => { saveTimer = null; saveNow(); }, 5000 - elapsed);
+  }
+}
+
+function saveNow() {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+  lastSaved = Date.now();
+  const state = {
+    mixBalance,
+    playerA: {
+      queue:      queueA.map(q => ({ root: q.root, folder: q.folder })),
+      trackIndex: trackIdxA,
+      position:   audioA.currentTime || 0,
+    },
+    playerB: {
+      queue:      queueB.map(q => ({ root: q.root, folder: q.folder })),
+      trackIndex: trackIdxB,
+      position:   audioB.currentTime || 0,
+    },
+  };
+  fetch('/state', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(state),
+  }).catch(() => {});
+}
+
+async function restoreState() {
+  try {
+    const s = await apiFetch('/state');
+
+    if (typeof s.mixBalance === 'number') {
+      mixBalance = Math.max(-1, Math.min(1, s.mixBalance));
+      updateKnobPointer(mixBalance);
+    }
+
+    const playerAQueue = s.playerA?.queue
+      ?? (s.playerA?.root ? [{ root: s.playerA.root, folder: s.playerA.folder }] : null);
+
+    if (playerAQueue?.length) {
+      for (const item of playerAQueue) {
+        const { files } = await apiFetch(
+          `/files?root=${encodeURIComponent(item.root)}&path=${encodeURIComponent(item.folder)}`
+        );
+        if (files.length) queueA.push({ root: item.root, folder: item.folder, files, name: item.folder.split('/').pop() });
+      }
+      if (queueA.length) {
+        buildFlatTracksA();
+        trackIdxA = Math.min(s.playerA.trackIndex || 0, flatTracksA.length - 1);
+        updateTitleA();
+        updateTrackCountA();
+        const { root, file } = flatTracksA[trackIdxA];
+        audioA.src = audioUrl(root, file);
+        audioA.load();
+        updateAlbumArt(artA, artAPh, root, file);
+        const pos = s.playerA.position || 0;
+        if (pos > 0) audioA.addEventListener('loadedmetadata', () => { audioA.currentTime = pos; }, { once: true });
+        flatTracksA.forEach(t => prefetchMetadata(t.root, t.file).then(() => updateQueueTimeA()));
+      }
+    }
+
+    if (s.playerB?.queue?.length) {
+      for (const item of s.playerB.queue) {
+        const { files } = await apiFetch(
+          `/files?root=${encodeURIComponent(item.root)}&path=${encodeURIComponent(item.folder)}`
+        );
+        if (files.length) queueB.push({ root: item.root, folder: item.folder, files, name: item.folder.split('/').pop() });
+      }
+      if (queueB.length) {
+        buildFlatTracksB();
+        trackIdxB = Math.min(s.playerB.trackIndex || 0, flatTracksB.length - 1);
+        updateTitleB();
+        updateTrackCountB();
+        const { root, file } = flatTracksB[trackIdxB];
+        audioB.src = audioUrl(root, file);
+        audioB.load();
+        updateAlbumArt(artB, artBPh, root, file);
+        const pos = s.playerB.position || 0;
+        if (pos > 0) audioB.addEventListener('loadedmetadata', () => { audioB.currentTime = pos; }, { once: true });
+        flatTracksB.forEach(t => prefetchMetadata(t.root, t.file).then(() => updateQueueTimeB()));
+      }
+    }
+
+    updateMediaSession();
+  } catch (e) {
+    console.warn('State restore failed:', e);
+  }
+}
+
+window.addEventListener('beforeunload', saveNow);
+
+// ─── Init ─────────────────────────────────────────────────────────────────────
+
+updateMediaSession();
+updateKnobPointer(mixBalance);
+meterLoop();
+restoreState();
