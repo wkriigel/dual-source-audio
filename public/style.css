@@ -87,8 +87,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: calc(var(--ts) * 0.8) calc(var(--ts) * 1.2);
-  padding-top: calc(var(--ts) * 0.8 + env(safe-area-inset-top));
+  padding: calc(var(--ts) * 0.6) calc(var(--ts) * 1.2);
+  padding-top: calc(var(--ts) * 0.6 + env(safe-area-inset-top));
   border-top: 1px solid #dddadc;
   border-bottom: 1px solid #c8c5c7;
   box-shadow:
@@ -113,7 +113,7 @@ body {
 
 .brand-name {
   font-family: "Georgia", serif;
-  font-size: calc(var(--ts) * 1.2);
+  font-size: calc(var(--ts) * 1.0);
   font-weight: 600;
   color: var(--brand-color);
   letter-spacing: -0.09em;
@@ -155,7 +155,7 @@ body {
   position: relative;
   border-radius: 10px;
   padding: 0px 6px;
-  font-size: calc(var(--ts) * 1);
+  font-size: calc(var(--ts) * 0.88);
   font-weight: 600;
   letter-spacing: 0.1em;
   white-space: nowrap;
@@ -307,12 +307,13 @@ body {
 
 .cover-art {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: calc(var(--ts) * 2.2); /* leave room for track strip */
-  width: 100%;
-  height: calc(100% - var(--ts) * 2.2);
+  bottom: calc(var(--ts) * 1.8); /* flush with track strip top */
+  left: 50%;
+  transform: translateX(-50%);
+  aspect-ratio: 1;
+  height: calc(100% - var(--ts) * 1.8);
+  width: auto;
+  max-width: 100%;
   object-fit: cover;
 }
 
@@ -321,7 +322,7 @@ body {
   top: 0;
   left: 0;
   right: 0;
-  bottom: calc(var(--ts) * 2.2);
+  bottom: calc(var(--ts) * 1.8);
   background: var(--cover-bg);
 }
 
@@ -329,7 +330,7 @@ body {
   width: 100%;
   flex-shrink: 0;
   background: var(--track-strip-bg);
-  border-bottom: 3px solid var(--cover-bg);
+  border-bottom: 2px solid var(--cover-bg);
   padding: calc(var(--ts) * 0.15) calc(var(--ts) * 0.6);
   display: flex;
   align-items: center;
@@ -668,7 +669,7 @@ body {
   flex-direction: row;
   align-items: center;
   gap: calc(var(--ts) * 1.4);
-  padding: calc(var(--ts) * 1.8) calc(var(--ts) * 1.4);
+  padding: calc(var(--ts) * 1.15) calc(var(--ts) * 1.4);
 }
 
 .level-section {

@@ -58,7 +58,8 @@ Matches the button bar palette — light cream-gray, not a separate dark plate.
 
 - **Base scale**: `--ts: clamp(9px, 2.8vw, 22px)` — single variable scales all player text.
 - **Font**: `system-ui, -apple-system, "Segoe UI", sans-serif` throughout.
-- **Brand name**: Georgia serif, `1.2× --ts`, letter-spacing `-0.09em`.
+- **Brand name** ("Audio Solutions Int."): Georgia serif, `1.0× --ts`, letter-spacing `-0.09em`.
+- **Product label** ("dual source audio"): `0.88× --ts`, weight 600, tracking `0.1em`, `opacity: 50%`. Decorated with double-bar side markers (inner + outer `::before/after` pseudo-elements, `2px solid var(--brand-color)`). Lowercase.
 - **Labels / knob text**: `0.85× --ts`, weight 600, tracking `0.1em`, lowercase.
 - **Deck labels**: `0.7× --ts`, weight 700, uppercase, tracking `0.1em`, `opacity: 0.6`.
 - **Track strip**: `--ts`, weight 600, tracking `0.1em`, color `--track-text` (orange).
@@ -114,11 +115,18 @@ Three horizontal bars between tape bay and button zone:
 ## Cover Art
 
 - Dark background `#474747` behind art
-- Track strip: `rgba(13, 16, 23, 0.71)` overlay at bottom, orange title text
+- Track strip: `rgba(13, 16, 23, 0.71)` overlay at bottom, orange title text, `min-height: 1.8× --ts`
 - Vignette (`cover-inset`): two-layer inset box-shadow
   - Bottom-heavy: `inset 0 -10px 22px 8px rgba(100,97,97,0.34)` — pools toward track strip
   - Perimeter: `inset 0 0 12px 4px rgba(100,97,97,0.14)` — soft edge treatment
-- Border: `3px solid var(--cover-bg)` — the dark gray frames the art
+- Border: `3px solid var(--cover-bg)` on container; track strip bottom border `2px solid var(--cover-bg)`
+
+**Square art layout**: Art is absolutely positioned, centered horizontally, square (`aspect-ratio: 1`), height-driven:
+- `height: calc(100% - var(--ts) * 1.8)` — fills available space above track strip
+- `width: auto; max-width: 100%` — square derived from height; `max-width` guards against overflow
+- `bottom: calc(var(--ts) * 1.8)` — flush with track strip top (matches `min-height`)
+- Track strip has `z-index: 1` so it always renders above art regardless of overlap
+- Dark `--cover-bg` background shows above and beside the art in portrait layout
 
 **Key constraint**: the vignette should feel like natural light fall-off (top-lit), not a uniform fog. The bottom shadow is ~2.5× stronger than the perimeter shadow.
 
@@ -185,9 +193,9 @@ Matches player button zone:
 All spacing derives from `--ts`. Common multiples:
 - `0.35×` — tight padding (button zone)
 - `0.55×` — standard padding
-- `0.8×` — tape area padding
+- `0.6×` — header vertical padding (intentionally tighter than horizontal to save viewport height)
 - `1.2×` — header horizontal padding
-- `1.4×` — center section padding
+- `1.15×` vertical / `1.4×` horizontal — center section (asymmetric; vertical reduced to recover space for tape area)
 
 ---
 

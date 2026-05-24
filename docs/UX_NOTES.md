@@ -92,6 +92,13 @@ The current open/close is instantaneous and jarring. Needs directional animation
 
 ---
 
+### Auto-Scrolling Track Title
+*Priority: Low–Medium.*
+
+Track title text in the `.track-strip` bar is truncated with ellipsis when it overflows. Long audiobook chapter titles get cut off. Should scroll (marquee-style) when the text is wider than the container — pause briefly at start, scroll, pause at end, repeat. Only scroll when actively playing.
+
+---
+
 ### Button Click Sounds
 *Priority: Low.*
 
