@@ -67,6 +67,11 @@ app.use(express.static(path.join(__dirname, 'public'), {
   },
 }));
 
+// Serve eruda dev tool — only requested when ?debug=1 is in the URL
+app.get('/eruda.js', (req, res) => {
+  res.sendFile(path.join(__dirname, 'node_modules', 'eruda', 'eruda.js'));
+});
+
 // List roots (names only — paths stay server-side)
 app.get('/roots', (req, res) => {
   res.json(roots.map(r => ({ name: r.name })));

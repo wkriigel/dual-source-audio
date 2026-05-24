@@ -16,7 +16,7 @@
       <span class="brand-name">Audio Solutions Int.</span>
       <div class="brand-product">
         <div class="brand-product-outer">
-          <div class="brand-product-inner">Dual Source Audio</div>
+          <div class="brand-product-inner">dual source audio</div>
         </div>
       </div>
     </header>
@@ -591,5 +591,13 @@
     </div>
 
     <script src="/app.js"></script>
+    <script>
+      if (new URLSearchParams(location.search).get('debug') === '1') {
+        var s = document.createElement('script');
+        s.src = '/eruda.js';
+        s.onload = function () { eruda.init(); };
+        document.head.appendChild(s);
+      }
+    </script>
   </body>
 </html>

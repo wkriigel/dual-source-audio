@@ -113,9 +113,31 @@ SVG elements with `mix-blend-mode` inside `<button>` elements have GPU compositi
 
 ---
 
+## Browser Support
+
+**Primary target: iOS Safari.** All behavior must be correct on iPhone Safari. This is the only client that matters for functionality.
+
+**Desktop browsers: take easy wins, don't chase compatibility.** Safari on macOS shares the WebKit engine and is a good development target. Firefox and Chrome on desktop are acceptable for CSS layout iteration but do not simulate iOS audio, touch, or platform events accurately. If a desktop-browser fix is a one-liner, do it. If it requires branching logic or workarounds, skip it.
+
+**Never sacrifice iOS correctness for desktop compatibility.**
+
+---
+
+## Testing Workflow
+
+**Tier 1 — Visual/CSS iteration:** Safari on macOS (Tailscale or local network). Full WebKit DevTools. Good enough for layout, typography, and non-audio interaction work.
+
+**Tier 2 — iOS-specific behavior:** iPhone connected to Mac via USB → Safari → Develop menu → device → page. Full remote Web Inspector. Use for suspected platform bugs, pointer event behavior, and visual polish verification.
+
+**Tier 3 — Audio and lock screen:** iPhone directly over Tailscale. Required for AudioContext behavior, lock/unlock transitions, background audio, and final checks before committing a feature.
+
+**On-device inspection without USB:** Load `http://audio-host.<tailnet>.ts.net:8080?debug=1` in iPhone Safari. Eruda floating DevTools panel appears — console, DOM, network. Served from `/eruda.js` (node_modules, dev only). Never loads in production (requires explicit `?debug=1`).
+
+---
+
 ## Working Method
 
-**One change at a time.** Test on the actual iPhone via Tailscale before making the next change. The Framework7 experiment failed specifically because a large batch of changes accumulated before being tested on device — by the time bugs appeared, six failure modes were interacting. See `HISTORY.md`.
+**One change at a time.** Test before making the next change. The Framework7 experiment failed specifically because a large batch of changes accumulated before being tested on device — by the time bugs appeared, six failure modes were interacting. See `HISTORY.md`.
 
 **Incremental by default.** A bug fix doesn't need surrounding cleanup. A new feature doesn't need abstraction for future requirements that don't exist yet.
 
