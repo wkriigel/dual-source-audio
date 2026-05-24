@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "powershell -NoProfile -ExecutionPolicy Bypass -File .claude/scripts/on-edit.ps1"
+            "command": "powershell -NoProfile -Command \"$s=[Console]::In.ReadToEnd();if($s -match 'server\\.js'){Write-Host 'REMINDER: server.js was edited — restart the server (node server.js) for changes to take effect.'}\""
           }
         ]
       }
