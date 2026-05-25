@@ -510,85 +510,69 @@
     <audio id="audio-a" preload="metadata"></audio>
     <audio id="audio-b" preload="metadata"></audio>
 
-    <!-- Browser overlay -->
-    <div id="browser" class="hidden">
-      <div class="overlay-navbar">
-        <div class="nav-spacer" aria-hidden="true"></div>
-        <div id="browser-crumb" class="nav-title"></div>
-        <div class="nav-spacer" aria-hidden="true"></div>
-      </div>
-      <div id="browser-items"></div>
-      <div class="qp-action-labels" aria-hidden="true">
-        <div class="qp-action-label-item">back</div>
-        <div class="qp-action-label-item">add</div>
-      </div>
-      <div id="browser-action-bar">
-        <button id="btn-browser-done" class="btn-browser-done overlay-btn overlay-btn-neutral" aria-label="back">
-          <div class="overlay-btn-stack" aria-hidden="true">
-            <div class="overlay-btn-color-fade"></div>
-            <div class="overlay-btn-color-pure"></div>
-            <div class="overlay-btn-top-edge"></div>
-            <div class="overlay-btn-face"></div>
-            <div class="overlay-btn-bot-edge"></div>
-          </div>
-        </button>
-        <button id="btn-browser-action" class="btn-primary btn-load overlay-btn overlay-btn-green" aria-label="add">
-          <div class="overlay-btn-stack" aria-hidden="true">
-            <div class="overlay-btn-color-fade"></div>
-            <div class="overlay-btn-color-pure"></div>
-            <div class="overlay-btn-top-edge"></div>
-            <div class="overlay-btn-face"></div>
-            <div class="overlay-btn-bot-edge"></div>
-          </div>
-        </button>
-      </div>
-    </div>
+    <!-- Overlay sheet: queue + browser always side-by-side, one shared footer -->
+    <div id="overlay-sheet">
+      <div class="dual-panels">
 
-    <!-- Queue panel overlay -->
-    <div id="queue-panel" class="hidden">
-      <div class="overlay-navbar">
-        <div class="nav-spacer" aria-hidden="true"></div>
-        <span id="qp-title" class="nav-title"></span>
-        <div class="nav-spacer" aria-hidden="true"></div>
-      </div>
-      <div id="qp-items"></div>
-      <div class="qp-summary">
-        <span id="qp-count" class="qp-summary-stat"></span>
-        <span id="qp-total-dur" class="qp-summary-stat"></span>
-      </div>
-      <div class="qp-action-labels" aria-hidden="true">
-        <div class="qp-action-label-item">close</div>
-        <div class="qp-action-label-item">clear</div>
-        <div class="qp-action-label-item">load</div>
-      </div>
-      <div class="qp-actions">
-        <button id="btn-qp-close" class="btn-qp-close overlay-btn overlay-btn-neutral" aria-label="close">
-          <div class="overlay-btn-stack" aria-hidden="true">
-            <div class="overlay-btn-color-fade"></div>
-            <div class="overlay-btn-color-pure"></div>
-            <div class="overlay-btn-top-edge"></div>
-            <div class="overlay-btn-face"></div>
-            <div class="overlay-btn-bot-edge"></div>
+        <!-- Queue panel -->
+        <div class="overlay-panel" id="panel-queue">
+          <div class="overlay-navbar">
+            <div class="nav-tab nav-tab-left nav-tab-queue"><span id="qp-title"></span></div>
           </div>
-        </button>
-        <button id="btn-qp-clear" class="btn-qp-clear overlay-btn overlay-btn-red" aria-label="clear">
-          <div class="overlay-btn-stack" aria-hidden="true">
-            <div class="overlay-btn-color-fade"></div>
-            <div class="overlay-btn-color-pure"></div>
-            <div class="overlay-btn-top-edge"></div>
-            <div class="overlay-btn-face"></div>
-            <div class="overlay-btn-bot-edge"></div>
+          <div id="qp-items"></div>
+        </div>
+
+        <!-- Browser panel -->
+        <div class="overlay-panel" id="panel-browser">
+          <div class="overlay-navbar">
+            <button id="btn-browser-up" class="nav-up-btn" aria-label="back">&#x2039;</button>
+            <div class="nav-tab nav-tab-right nav-tab-library"><span id="browser-crumb"></span></div>
           </div>
-        </button>
-        <button id="btn-qp-add" class="btn-primary overlay-btn overlay-btn-green" aria-label="load">
-          <div class="overlay-btn-stack" aria-hidden="true">
-            <div class="overlay-btn-color-fade"></div>
-            <div class="overlay-btn-color-pure"></div>
-            <div class="overlay-btn-top-edge"></div>
-            <div class="overlay-btn-face"></div>
-            <div class="overlay-btn-bot-edge"></div>
-          </div>
-        </button>
+          <div id="browser-items"></div>
+        </div>
+
+      </div>
+
+      <!-- Static footer: summary stats + shared action buttons -->
+      <div class="sheet-footer">
+        <div class="qp-summary" id="qp-summary">
+          <span id="qp-count" class="qp-summary-stat"></span>
+          <span id="qp-total-dur" class="qp-summary-stat"></span>
+        </div>
+        <div class="qp-action-labels" aria-hidden="true">
+          <div class="qp-action-label-item">close</div>
+          <div class="qp-action-label-item">clear queue</div>
+          <div class="qp-action-label-item">add all</div>
+        </div>
+        <div class="sheet-actions">
+          <button id="btn-sheet-close" class="overlay-btn overlay-btn-neutral" aria-label="close">
+            <div class="overlay-btn-stack" aria-hidden="true">
+              <div class="overlay-btn-color-fade"></div>
+              <div class="overlay-btn-color-pure"></div>
+              <div class="overlay-btn-top-edge"></div>
+              <div class="overlay-btn-face"></div>
+              <div class="overlay-btn-bot-edge"></div>
+            </div>
+          </button>
+          <button id="btn-sheet-clear" class="overlay-btn overlay-btn-red" aria-label="clear">
+            <div class="overlay-btn-stack" aria-hidden="true">
+              <div class="overlay-btn-color-fade"></div>
+              <div class="overlay-btn-color-pure"></div>
+              <div class="overlay-btn-top-edge"></div>
+              <div class="overlay-btn-face"></div>
+              <div class="overlay-btn-bot-edge"></div>
+            </div>
+          </button>
+          <button id="btn-sheet-add" class="btn-primary overlay-btn overlay-btn-green" aria-label="add">
+            <div class="overlay-btn-stack" aria-hidden="true">
+              <div class="overlay-btn-color-fade"></div>
+              <div class="overlay-btn-color-pure"></div>
+              <div class="overlay-btn-top-edge"></div>
+              <div class="overlay-btn-face"></div>
+              <div class="overlay-btn-bot-edge"></div>
+            </div>
+          </button>
+        </div>
       </div>
     </div>
 

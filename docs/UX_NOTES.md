@@ -113,6 +113,20 @@ Subtle click/mechanical sound on button press. Would reinforce the physical feel
 
 ---
 
+### Queue: Remove Individual Track
+*Priority: Medium. Currently Clear Queue is all-or-nothing.*
+
+Add a swipe-to-remove or long-press gesture on queue items. A simple approach: swipe left reveals a delete button. Each item should be individually dismissible. This completes the add-single-file workflow — if you add the wrong track, you can remove it without clearing the whole queue.
+
+---
+
+### Queue: Drag to Reorder
+*Priority: Low–Medium. Depends on Remove Individual being done first.*
+
+Standard drag handle (⋮⋮) on queue items to reorder. Need to track `flatTracks` index correctly post-reorder and update `trackIdxA/B` to point to the same track after the move. The album/section header grouping adds complexity — dragging across section boundaries means moving a file out of its album block, which would require splitting or merging queue items.
+
+---
+
 ### Audio Effects (Tape Hiss / Saturation)
 *Priority: Low. Interesting experiment, not urgent.*
 

@@ -34,22 +34,21 @@ const seekB  = document.getElementById('seek-b');
 const grillA = document.getElementById('grill-a');
 const grillB = document.getElementById('grill-b');
 
-const queuePanel = document.getElementById('queue-panel');
+const overlaySheet  = document.getElementById('overlay-sheet');
+const panelQueue    = document.getElementById('panel-queue');
+const panelBrowser  = document.getElementById('panel-browser');
 const qpTitle    = document.getElementById('qp-title');
 const qpItems    = document.getElementById('qp-items');
-const qpSummary  = queuePanel.querySelector('.qp-summary');
+const qpSummary  = document.getElementById('qp-summary');
 const qpCount    = document.getElementById('qp-count');
 const qpTotalDur = document.getElementById('qp-total-dur');
-const btnQpClear    = document.getElementById('btn-qp-clear');
-const btnQpAdd   = document.getElementById('btn-qp-add');
-const btnQpClose = document.getElementById('btn-qp-close');
+const btnSheetClose = document.getElementById('btn-sheet-close');
+const btnSheetClear = document.getElementById('btn-sheet-clear');
+const btnSheetAdd   = document.getElementById('btn-sheet-add');
 
-const browser          = document.getElementById('browser');
-const browserCrumb     = document.getElementById('browser-crumb');
-const browserItems     = document.getElementById('browser-items');
-const browserActionBar = document.getElementById('browser-action-bar');
-const btnBrowserDone   = document.getElementById('btn-browser-done');
-const btnBrowserAction = document.getElementById('btn-browser-action');
+const browserCrumb  = document.getElementById('browser-crumb');
+const browserItems  = document.getElementById('browser-items');
+const btnBrowserUp  = document.getElementById('btn-browser-up');
 const levelKnobPointer = document.getElementById('level-knob-pointer');
 const levelKnobNoise   = document.getElementById('level-knob-noise');
 const levelKnobWrap    = document.querySelector('.level-knob-wrap');
@@ -435,6 +434,16 @@ async function addToQueueA(root, folder) {
   saveNow();
 }
 
+function addSingleFileToQueueA(root, folder, filePath, displayName) {
+  queueA.push({ root, folder, files: [filePath], name: displayName });
+  buildFlatTracksA();
+  updateTitleA();
+  updateTrackCountA();
+  if (queuePanelMode === 'a') renderQueuePanel('a');
+  if (!audioA.src) playTrackA(flatTracksA.length - 1, false);
+  saveNow();
+}
+
 function clearQueueA() {
   queueA = []; flatTracksA = []; trackIdxA = 0;
   audioA.pause(); audioA.src = '';
@@ -516,6 +525,16 @@ async function addToQueueB(root, folder) {
   saveNow();
 }
 
+function addSingleFileToQueueB(root, folder, filePath, displayName) {
+  queueB.push({ root, folder, files: [filePath], name: displayName });
+  buildFlatTracksB();
+  updateTitleB();
+  updateTrackCountB();
+  if (queuePanelMode === 'b') renderQueuePanel('b');
+  if (!audioB.src) playTrackB(flatTracksB.length - 1, false);
+  saveNow();
+}
+
 function clearQueueB() {
   queueB = []; flatTracksB = []; trackIdxB = 0;
   audioB.pause(); audioB.src = '';
@@ -549,27 +568,59 @@ function advanceB() {
 
 // ─── Queue panel ──────────────────────────────────────────────────────────────
 
-let queuePanelMode    = null;
-let browseSourceQueue = null;
-let panelRenderKey    = 0;
+let queuePanelMode = null;
+let panelRenderKey = 0;
+
+let sheetFocus = 'browser';
+
+function nudgePanel(el, offsetPx, durationMs = 80) {
+  el.style.transition = 'transform 0ms';
+  el.style.transform = `translateX(${offsetPx}px)`;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    el.style.transition = `transform ${durationMs}ms ease-out`;
+    el.style.transform = 'translateX(0)';
+    setTimeout(() => { el.style.transition = ''; el.style.transform = ''; }, durationMs + 10);
+  }));
+}
+
+function updateClearButton() {
+  const q = queuePanelMode === 'a' ? queueA : queueB;
+  btnSheetClear.disabled = !q || q.length === 0;
+}
+
+function setSheetFocus(panel) {
+  const prev = sheetFocus;
+  sheetFocus = panel;
+  overlaySheet.classList.toggle('focus-browser', panel === 'browser');
+  overlaySheet.classList.toggle('focus-queue', panel === 'queue');
+  updateClearButton();
+  updateSheetAddButton();
+  if (prev !== panel && overlaySheet.classList.contains('open')) {
+    if (panel === 'browser') nudgePanel(panelBrowser, 5);
+    else nudgePanel(panelQueue, -5, 130);
+  }
+}
+
+function updateSheetAddButton() {
+  btnSheetAdd.disabled = sheetFocus !== 'browser' || browseCurrent.root === null;
+}
 
 function openQueuePanel(mode) {
   queuePanelMode = mode;
+  const n = mode === 'a' ? '1' : '2';
+  qpTitle.innerHTML = `Queue <span class="deck-num"> ${n}</span>`;
   renderQueuePanel(mode);
-  queuePanel.classList.remove('hidden');
+  browseMode = mode === 'a' ? 'deck-1' : 'deck-2';
+  browseStack = [];
+  browseCurrent = { root: null, path: '' };
+  setSheetFocus('browser');
+  overlaySheet.classList.add('open');
+  renderBrowser();
 }
 
 function closeQueuePanel() {
-  queuePanel.classList.add('hidden');
+  overlaySheet.classList.remove('open');
   queuePanelMode = null;
-}
-
-function openAddFromQueue() {
-  const mode = queuePanelMode;
-  if (!mode) return;
-  browseSourceQueue = mode;
-  closeQueuePanel();
-  openBrowser(mode === 'a' ? 'deck-1' : 'deck-2');
 }
 
 function renderQueuePanel(mode) {
@@ -580,21 +631,22 @@ function renderQueuePanel(mode) {
   const flatTracks = mode === 'a' ? flatTracksA : flatTracksB;
   const activeIdx  = mode === 'a' ? trackIdxA : trackIdxB;
 
-  qpTitle.textContent = mode === 'a' ? 'Deck 1' : 'Deck 2';
   qpItems.innerHTML = '';
   qpItems.onclick = null;
   qpItems.classList.remove('qp-items-empty');
   qpSummary.classList.remove('hidden');
 
   if (!flatTracks.length) {
-    qpItems.innerHTML = '<div class="queue-empty">Nothing queued yet.<br>Tap Select to browse your library.</div>';
+    qpItems.innerHTML = '<div class="queue-empty">Nothing queued.<br>Browse the Library to load.</div>';
     qpItems.classList.add('qp-items-empty');
-    qpItems.onclick = () => openAddFromQueue();
     qpSummary.classList.add('hidden');
+    updateClearButton();
+    setTimeout(() => { if (sheetFocus === 'queue') setSheetFocus('browser'); }, 80);
     qpCount.textContent = '';
     qpTotalDur.textContent = '';
     return;
   }
+  updateClearButton();
 
   const durArray = new Array(flatTracks.length).fill(NaN);
   let flatOffset = 0;
@@ -646,12 +698,12 @@ function renderQueuePanel(mode) {
 
       el.append(playEl, numEl, infoEl, durEl);
       el.addEventListener('click', () => {
+        if (!queueWasFocusedAtPointerDown) return;
         initAudioContext();
         const play = mode === 'a'
           ? () => resumeWithFade().then(() => playTrackA(flatIdx))
           : () => resumeWithFade().then(() => playTrackB(flatIdx));
         play();
-        closeQueuePanel();
       });
       qpItems.appendChild(el);
 
@@ -744,12 +796,34 @@ function refreshQueuePanelActive(mode) {
 
 btnQueueA.addEventListener('click', () => openQueuePanel('a'));
 btnQueueB.addEventListener('click', () => openQueuePanel('b'));
-btnQpClose.addEventListener('click', closeQueuePanel);
-btnQpClear.addEventListener('click', () => {
+
+btnSheetClose.addEventListener('click', closeQueuePanel);
+btnSheetClear.addEventListener('click', () => {
   if (queuePanelMode === 'a') clearQueueA(); else clearQueueB();
+  browserItems.querySelectorAll('.browser-item.is-loaded').forEach(el => el.classList.remove('is-loaded'));
+});
+btnSheetAdd.addEventListener('click', async () => {
+  const { root, path } = browseCurrent;
+  if (!root) return;
+  if (queuePanelMode === 'a') await addToQueueA(root, path);
+  else await addToQueueB(root, path);
+  renderQueuePanel(queuePanelMode);
+  if (browseStack.length) browserGoUp();
+  else renderBrowser();
 });
 
-btnQpAdd.addEventListener('click', openAddFromQueue);
+btnBrowserUp.addEventListener('click', browserGoUp);
+
+let queueWasFocusedAtPointerDown = false;
+document.getElementById('panel-queue').addEventListener('pointerdown', () => {
+  queueWasFocusedAtPointerDown = (sheetFocus === 'queue');
+  setSheetFocus('queue');
+});
+document.getElementById('panel-browser').addEventListener('pointerdown', () => setSheetFocus('browser'));
+
+qpItems.addEventListener('click', () => {
+  if (qpItems.classList.contains('qp-items-empty') && queueWasFocusedAtPointerDown) setSheetFocus('browser');
+});
 
 // ─── Player A event listeners ─────────────────────────────────────────────────
 
@@ -969,36 +1043,29 @@ let browseMode    = 'deck-1';
 let browseCurrent = { root: null, path: '' };
 let browseStack   = [];
 
-function openBrowser(mode) {
-  browseMode = mode;
-  browseStack = [];
-  browseCurrent = { root: null, path: '' };
-  browser.classList.remove('hidden');
-  renderBrowser();
+function browserGoUp() {
+  if (browseStack.length) {
+    browseCurrent = browseStack.pop();
+    renderBrowser();
+  }
 }
 
-function closeBrowser() {
-  browser.classList.add('hidden');
-}
-
-function backFromBrowser() {
-  const sourceQueue = browseSourceQueue;
-  browseSourceQueue = null;
-  closeBrowser();
-  if (sourceQueue) openQueuePanel(sourceQueue);
+function isFolderInQueue(root, folderPath) {
+  const q = queuePanelMode === 'a' ? queueA : queueB;
+  return q.some(item => item.root === root && item.folder === folderPath);
 }
 
 async function renderBrowser() {
   browserItems.innerHTML = '<div class="browser-status">Loading…</div>';
-  browserActionBar.classList.remove('hidden');
-  btnBrowserAction.disabled = true;
+  btnBrowserUp.classList.toggle('visible', browseStack.length > 0);
+  updateSheetAddButton();
 
   if (browseCurrent.root === null) {
     const roots = await apiFetch('/roots');
     browserCrumb.textContent = 'Library';
     browserItems.innerHTML = '';
     roots.forEach(r => {
-      browserItems.appendChild(makeBrowserItem('📁', r.name, false, () => {
+      browserItems.appendChild(makeBrowserItem('📁', r.name, false, false, () => {
         browseStack.push({ ...browseCurrent });
         browseCurrent = { root: r.name, path: '' };
         renderBrowser();
@@ -1013,25 +1080,33 @@ async function renderBrowser() {
     browserItems.innerHTML = '';
 
     data.folders.forEach(name => {
-      browserItems.appendChild(makeBrowserItem('📁', name, false, () => {
+      const folderPath = browseCurrent.path ? `${browseCurrent.path}/${name}` : name;
+      const loaded = isFolderInQueue(browseCurrent.root, folderPath);
+      browserItems.appendChild(makeBrowserItem('📁', name, false, loaded, () => {
         browseStack.push({ ...browseCurrent });
-        browseCurrent = {
-          root: browseCurrent.root,
-          path: browseCurrent.path ? `${browseCurrent.path}/${name}` : name,
-        };
+        browseCurrent = { root: browseCurrent.root, path: folderPath };
         renderBrowser();
       }));
     });
 
-    data.files.forEach(name => browserItems.appendChild(makeBrowserItem('♪', baseName(name), true, null)));
-
-    btnBrowserAction.disabled = false;
+    data.files.forEach(name => {
+      const filePath = browseCurrent.path ? `${browseCurrent.path}/${name}` : name;
+      browserItems.appendChild(makeBrowserItem('♪', baseName(name), true, false, () => {
+        const displayName = baseName(name);
+        if (queuePanelMode === 'a') addSingleFileToQueueA(browseCurrent.root, browseCurrent.path, filePath, displayName);
+        else addSingleFileToQueueB(browseCurrent.root, browseCurrent.path, filePath, displayName);
+      }));
+    });
   }
+
+  btnBrowserUp.classList.toggle('visible', browseStack.length > 0);
+  updateSheetAddButton();
 }
 
-function makeBrowserItem(icon, name, isFile, onClick) {
+function makeBrowserItem(icon, name, isFile, isLoaded, onClick) {
   const el = document.createElement('div');
   el.className = 'browser-item ' + (isFile ? 'is-file' : 'is-folder');
+  if (isLoaded) el.classList.add('is-loaded');
 
   const iconEl = document.createElement('span');
   iconEl.className = 'browser-item-icon';
@@ -1053,19 +1128,6 @@ function makeBrowserItem(icon, name, isFile, onClick) {
   if (onClick) el.addEventListener('click', onClick);
   return el;
 }
-
-btnBrowserDone.addEventListener('click', backFromBrowser);
-
-btnBrowserAction.addEventListener('click', async () => {
-  const { root, path } = browseCurrent;
-  if (!root) return;
-  const sourceQueue = browseSourceQueue; browseSourceQueue = null;
-  const addMode = browseMode;
-  closeBrowser();
-  if (addMode === 'deck-1') await addToQueueA(root, path);
-  else await addToQueueB(root, path);
-  if (sourceQueue) openQueuePanel(sourceQueue);
-});
 
 // ─── Media Session ────────────────────────────────────────────────────────────
 

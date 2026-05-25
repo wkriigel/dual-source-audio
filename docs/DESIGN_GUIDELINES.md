@@ -170,8 +170,46 @@ All deck buttons (`.dcd-btn`) and overlay buttons (`.overlay-btn`) share the sam
 
 ## Overlay Screens (Queue Panel / Browser)
 
+### Sheet layout
+
+A single `#overlay-sheet` (`position: fixed; inset: 0; height: 100dvh`) contains `.dual-panels` (flex: 1, `position: relative`) and a `.sheet-footer` (shared action bar). Both panels live inside `.dual-panels` as `position: absolute; top: 0; bottom: 0; width: 80%` elements — queue anchored left, browser anchored right. They overlap; the focused panel is raised via `z-index: 2`.
+
+**Depth cue:** focused panel gets a directional box-shadow falling toward the peeking strip: `−10px 0 20px rgba(0,0,0,0.32)` for browser (shadow falls left), `10px 0 20px rgba(0,0,0,0.32)` for queue (shadow falls right).
+
+**Visibility:** `#overlay-sheet` uses `visibility: hidden` (delay `220ms`) rather than `display: none` so close animations can complete before the element disappears.
+
+### Sheet animation
+
+Panels slide in from their respective edges; footer slides up from below — all independent so there's no diagonal motion.
+
+| Element | Open | Close |
+|---|---|---|
+| Panels | `260ms cubic-bezier(0.2, 0, 0.5, 1)` | `210ms ease-in` |
+| Footer | `270ms cubic-bezier(0.2, 0, 0.5, 1)` | `220ms ease-in` |
+
+**Nudge on focus switch:** `nudgePanel(el, offsetPx, durationMs)` displaces the incoming panel by `5px` then springs back. Duration differs by side: browser = `80ms`, queue = `130ms` — the slower queue nudge compensates for the eye being drawn to the left content edge rather than the right.
+
+### Focus model & interaction
+
+`overlaySheet.classList` carries `focus-browser` or `focus-queue`. Switching focus fires the nudge and updates button states (Add disabled except on browser with a path selected; Clear disabled only when queue is actually empty).
+
+**Two-tap guard:** `queueWasFocusedAtPointerDown` (set on `pointerdown`) gates both track-play and empty-queue-to-browser transitions. First tap focuses the panel; second tap acts. This prevents accidental play when switching from browser to queue and tapping over a track row.
+
 ### Navbar
-Matches the player header exactly — same gradient (`#f8f6f7 → #eeeceb → #e8e5e7`), same border (`#c8c5c7`), same inset shadow. Title text uses `var(--label-text)`, `0.1em` tracking, inherits body text-shadow — same style as player button labels. Vertical padding `0.1× --ts` (not `0.6×`) because the navbar contains buttons (~2.15× ts tall) rather than text; using `0.6×` makes it much taller than the player header.
+
+Same gradient as the player header (`#f8f6f7 → #eeeceb → #e8e5e7`), same border and inset shadow. No horizontal padding — the title tab handles its own edge positioning. `min-height: 3.5× --ts`; `padding-top: env(safe-area-inset-top)`.
+
+**Title tab (`.nav-tab`):** a label-sticker element flush to one panel edge. Rounded corners on the inner side only (facing the panel center); outer corners squared against the edge. Vertical padding `0.35× --ts`. Background gray matching the player chrome. Text `0.82× --ts`, weight 700, tracking `0.05em`, `text-shadow: none`.
+- Queue panel: `.nav-tab-left` — `border-radius: 0 0.5ts 0.5ts 0`, left edge flush
+- Browser panel: `.nav-tab-right` — `border-radius: 0.5ts 0 0 0.5ts`, right edge flush, `margin-left: auto`
+
+**Up button (`.nav-up-btn`):** `align-self: stretch`, `min-width: 3.5× --ts` — full-height tap target with no background, just the `‹` glyph. `visibility: hidden` by default; `.visible` class reveals it.
+
+### Browser folder indicators & file interaction
+
+Folders already loaded into the active queue carry `.is-loaded` on the browser item. CSS `filter: sepia(1) hue-rotate(100deg) saturate(2.5) brightness(0.92)` on `.browser-item.is-loaded.is-folder .browser-item-icon` tints the folder emoji green. Only the exact loaded folder path is marked — parent directories are not. Indicators are stripped synchronously on clear (DOM class removal) rather than re-fetching, to avoid a flash.
+
+File rows are tappable and add a single track as its own queue item (one-element `files` array). The file path is constructed as `browseCurrent.path + "/" + filename` to match the full-path format that `/files` returns and `audioUrl()` expects.
 
 ### Item lists (tray treatment)
 The scroll containers (`#browser-items`, `#qp-items`) sit inset from the overlay edges: `margin: 0 calc(var(--ts) * 0.28)` with `border-left/right: 1px solid var(--border)` and `box-shadow: inset 0 3px 6px rgba(0,0,0,0.09)` — creates a recessed tray feel rather than full-bleed rows. Items additionally have `margin: 0 calc(var(--ts) * 0.19)` so borders don't reach the tray wall.
@@ -199,7 +237,7 @@ All spacing derives from `--ts`. Common multiples:
 - `0.35×` — tight padding (button zone)
 - `0.55×` — standard padding
 - `0.6×` — player header vertical padding (intentionally tighter than horizontal to save viewport height)
-- `0.1×` — overlay navbar vertical padding (buttons are ~2.15× tall; larger padding would dwarf the player header)
+- `0.35×` — overlay navbar tab vertical padding (`env(safe-area-inset-top)` handles the top; `min-height: 3.5ts` sets overall bar height)
 - `1.2×` — header horizontal padding
 - `1.15×` vertical / `1.4×` horizontal — center section (asymmetric; vertical reduced to recover space for tape area)
 
