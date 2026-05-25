@@ -13,7 +13,7 @@
   <body>
     <!-- Brand header -->
     <header class="dcd-header">
-      <span class="brand-name">Audio Solutions Int.</span>
+      <span class="brand-name">Audio Solutions</span>
       <div class="brand-product">
         <div class="brand-product-outer">
           <div class="brand-product-inner">dual source audio</div>
@@ -25,7 +25,7 @@
     <section class="dcd-player" id="player-a-wrap">
       <div class="tape">
         <div class="tape-side">
-          <span class="deck-label">Deck 1</span>
+          <span class="deck-label">Deck <span class="deck-num">1</span></span>
           <span class="knob-label">rev</span>
           <button class="knob-btn knob-rev" id="btn-a-rev">
             <svg class="knob-svg" viewBox="0 0 104 104" fill="none">
@@ -278,6 +278,7 @@
           <div class="dcd-display">
             <div class="dcd-display-inner">
               <div class="disp-row">
+                <span class="disp-deck-num">1</span>
                 <span id="track-count-a" class="disp-stat"></span>
                 <span id="queue-time-a" class="disp-time"></span>
               </div>
@@ -300,6 +301,7 @@
               </div>
 
               <div class="disp-row">
+                <span class="disp-deck-num">2</span>
                 <span id="track-count-b" class="disp-stat"></span>
                 <span id="queue-time-b" class="disp-time"></span>
               </div>
@@ -313,7 +315,7 @@
     <section class="dcd-player" id="player-b-wrap">
       <div class="tape">
         <div class="tape-side">
-          <span class="deck-label">Deck 2</span>
+          <span class="deck-label">Deck <span class="deck-num">2</span></span>
           <span class="knob-label">rev</span>
           <button class="knob-btn knob-rev" id="btn-b-rev">
             <svg class="knob-svg" viewBox="0 0 104 104" fill="none">
@@ -592,10 +594,12 @@
 
     <script src="/app.js"></script>
     <script>
-      if (new URLSearchParams(location.search).get('debug') === '1') {
-        var s = document.createElement('script');
-        s.src = '/eruda.js';
-        s.onload = function () { eruda.init(); };
+      if (new URLSearchParams(location.search).get("debug") === "1") {
+        var s = document.createElement("script");
+        s.src = "/eruda.js";
+        s.onload = function () {
+          eruda.init();
+        };
         document.head.appendChild(s);
       }
     </script>

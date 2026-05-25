@@ -99,6 +99,13 @@ Track title text in the `.track-strip` bar is truncated with ellipsis when it ov
 
 ---
 
+### Deck 2 Loop Toggle Button
+*Priority: Medium. Loop logic already exists in the audio engine — needs a UI control.*
+
+Deck 2 has loop mode built into the playback engine but no button to toggle it from the player. Add a loop button to Deck 2's control area. When active, queue repeats from the start after the last track. The button should follow the same latch pattern as play/pause (`.btn-pressed` while active).
+
+---
+
 ### Button Click Sounds
 *Priority: Low.*
 

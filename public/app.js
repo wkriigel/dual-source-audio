@@ -419,7 +419,7 @@ function updateTitleA() {
 
 function updateTrackCountA() {
   trackCountA.textContent = flatTracksA.length
-    ? `[1] Track ${trackIdxA + 1} of ${flatTracksA.length}`
+    ? `Track ${trackIdxA + 1} of ${flatTracksA.length}`
     : '';
 }
 
@@ -500,7 +500,7 @@ function updateTitleB() {
 
 function updateTrackCountB() {
   trackCountB.textContent = flatTracksB.length
-    ? `[2] Track ${trackIdxB + 1} of ${flatTracksB.length}`
+    ? `Track ${trackIdxB + 1} of ${flatTracksB.length}`
     : '';
 }
 
@@ -599,7 +599,7 @@ function renderQueuePanel(mode) {
   const durArray = new Array(flatTracks.length).fill(NaN);
   let flatOffset = 0;
 
-  qpCount.textContent = `Track ${activeIdx + 1} of ${flatTracks.length}`;
+  qpCount.textContent = `${flatTracks.length} track${flatTracks.length !== 1 ? 's' : ''}`;
   qpTotalDur.textContent = '—';
 
   queue.forEach(album => {
@@ -623,9 +623,13 @@ function renderQueuePanel(mode) {
       el.dataset.trackIdx = flatIdx;
       el.dataset.localIdx = localIdx;
 
+      const playEl = document.createElement('span');
+      playEl.className = 'track-play';
+      playEl.textContent = '▶';
+
       const numEl = document.createElement('span');
       numEl.className = isActive ? 'track-num playing' : 'track-num';
-      numEl.textContent = isActive ? '▶' : (localIdx + 1);
+      numEl.textContent = localIdx + 1;
 
       const infoEl  = document.createElement('div');
       infoEl.className = 'track-info';
@@ -640,7 +644,7 @@ function renderQueuePanel(mode) {
       durEl.className = 'track-dur';
       durEl.textContent = '—';
 
-      el.append(numEl, infoEl, durEl);
+      el.append(playEl, numEl, infoEl, durEl);
       el.addEventListener('click', () => {
         initAudioContext();
         const play = mode === 'a'
@@ -656,7 +660,7 @@ function renderQueuePanel(mode) {
       if (warm) {
         albumMetas[localIdx] = warm;
         if (warm.title)  titleEl.textContent = warm.title;
-        if (!isActive && warm.trackNo) numEl.textContent = warm.trackNo;
+        if (warm.trackNo) numEl.textContent = warm.trackNo;
         if (warm.artist) artistEl.textContent = warm.artist;
         if (isFinite(warm.duration)) {
           durEl.textContent = formatTime(warm.duration);
@@ -669,7 +673,7 @@ function renderQueuePanel(mode) {
         albumMetas[localIdx] = meta;
 
         if (meta.title)  titleEl.textContent = meta.title;
-        if (!isActive && meta.trackNo) numEl.textContent = meta.trackNo;
+        if (meta.trackNo) numEl.textContent = meta.trackNo;
         if (meta.artist) artistEl.textContent = meta.artist;
 
         if (isFinite(meta.duration)) {
@@ -687,7 +691,7 @@ function renderQueuePanel(mode) {
           const artists    = albumMetas.map(m => m.artist).filter(Boolean);
           const sectionArt = (artists.length > 0 && new Set(artists).size === 1) ? artists[0] : null;
           const albumName  = albumMetas.find(m => m.album)?.album || album.name;
-          sectionHdr.textContent = sectionArt ? `${albumName}  ·  ${sectionArt}` : albumName;
+          sectionHdr.textContent = sectionArt ? `${sectionArt} - ${albumName}` : albumName;
 
           albumMetas.forEach((m, i) => {
             const trackEl = qpItems.querySelector(`[data-track-idx="${albumFlatOffset + i}"]`);
@@ -727,7 +731,6 @@ function refreshQueuePanelActive(mode) {
     if (!numEl) return;
     if (isActive) {
       numEl.classList.add('playing');
-      numEl.textContent = '▶';
     } else {
       numEl.classList.remove('playing');
       const track  = flatTracks[flatIdx];
@@ -736,7 +739,7 @@ function refreshQueuePanelActive(mode) {
     }
   });
 
-  qpCount.textContent = flatTracks.length ? `Track ${activeIdx + 1} of ${flatTracks.length}` : '';
+  qpCount.textContent = flatTracks.length ? `${flatTracks.length} track${flatTracks.length !== 1 ? 's' : ''}` : '';
 }
 
 btnQueueA.addEventListener('click', () => openQueuePanel('a'));

@@ -171,12 +171,17 @@ All deck buttons (`.dcd-btn`) and overlay buttons (`.overlay-btn`) share the sam
 ## Overlay Screens (Queue Panel / Browser)
 
 ### Navbar
-Medium gray (`linear-gradient(180deg, #a6a4a7 0%, #8f8d91 100%)`) — intentionally darker than the player header to signal "you are in an overlay context." Do not match the player header here.
+Matches the player header exactly — same gradient (`#f8f6f7 → #eeeceb → #e8e5e7`), same border (`#c8c5c7`), same inset shadow. Title text uses `var(--label-text)`, `0.1em` tracking, inherits body text-shadow — same style as player button labels. Vertical padding `0.1× --ts` (not `0.6×`) because the navbar contains buttons (~2.15× ts tall) rather than text; using `0.6×` makes it much taller than the player header.
 
-### Item lists
+### Item lists (tray treatment)
+The scroll containers (`#browser-items`, `#qp-items`) sit inset from the overlay edges: `margin: 0 calc(var(--ts) * 0.28)` with `border-left/right: 1px solid var(--border)` and `box-shadow: inset 0 3px 6px rgba(0,0,0,0.09)` — creates a recessed tray feel rather than full-bleed rows. Items additionally have `margin: 0 calc(var(--ts) * 0.19)` so borders don't reach the tray wall.
+
 - Queue items: warm gradient `#f9f5f6 → #ece5e7`, border `--border`
 - Active (now playing): dark `#161a22 → #0d1017`, orange title
-- Section headers: medium gray `#818083 → #666467`, light text — groups books/albums
+- Section headers: medium gray `#818083 → #666467`, light text, `0.85× --ts`, sentence case — format is `Artist - Album` (populated from metadata once loaded, folder name until then)
+
+### Active track play indicator
+Active queue items show a `▶` glyph in the left padding zone via a `.track-play` flex child (`margin-left: 0.75× --ts`, `width: 0.7× --ts`, `visibility: hidden` by default). CSS `.track-item.active .track-play { visibility: visible }` reveals it. Track numbers always show in `.track-num` — the icon never replaces them. This keeps all rows pixel-aligned regardless of active state.
 
 ### Summary bar
 Dark display-style band `#0d1017` with `--display-text` and `--track-text` stats — visually anchors the list and echoes the center display.
@@ -193,7 +198,8 @@ Matches player button zone:
 All spacing derives from `--ts`. Common multiples:
 - `0.35×` — tight padding (button zone)
 - `0.55×` — standard padding
-- `0.6×` — header vertical padding (intentionally tighter than horizontal to save viewport height)
+- `0.6×` — player header vertical padding (intentionally tighter than horizontal to save viewport height)
+- `0.1×` — overlay navbar vertical padding (buttons are ~2.15× tall; larger padding would dwarf the player header)
 - `1.2×` — header horizontal padding
 - `1.15×` vertical / `1.4×` horizontal — center section (asymmetric; vertical reduced to recover space for tape area)
 
