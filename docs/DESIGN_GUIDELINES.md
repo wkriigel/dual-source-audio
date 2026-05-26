@@ -115,7 +115,7 @@ Three horizontal bars between tape bay and button zone:
 ## Cover Art
 
 - Dark background `#474747` behind art
-- Track strip: `rgba(13, 16, 23, 0.71)` overlay at bottom, orange title text, `min-height: 1.8× --ts`
+- Track strip: `var(--display-bg)` (`#0d1017`) solid background, orange title text `var(--track-text)`, `min-height: 1.8× --ts`
 - Vignette (`cover-inset`): two-layer inset box-shadow
   - Bottom-heavy: `inset 0 -10px 22px 8px rgba(100,97,97,0.34)` — pools toward track strip
   - Perimeter: `inset 0 0 12px 4px rgba(100,97,97,0.14)` — soft edge treatment
@@ -129,6 +129,39 @@ Three horizontal bars between tape bay and button zone:
 - Dark `--cover-bg` background shows above and beside the art in portrait layout
 
 **Key constraint**: the vignette should feel like natural light fall-off (top-lit), not a uniform fog. The bottom shadow is ~2.5× stronger than the perimeter shadow.
+
+---
+
+## Track Strip / Marquee
+
+The track strip is a dark display-style bar at the bottom of each cover art area, matching the RMS display aesthetic: `var(--display-bg)` background, `var(--track-text)` orange, `text-shadow: 0 0 8px rgba(255,141,40,0.45)` glow. Font `0.85× --ts`, weight 600, tracking `0.1em`.
+
+### Marquee scrolling
+
+When the title overflows the strip, a seamless continuous ticker activates. The `::after` pseudo-element duplicates the text with a ♪ separator (`"      ♪      " attr(data-text)`) so the animation loops invisibly — the transform shifts by exactly one content unit (text + separator width) and restarts from the same visual position.
+
+**Timing:** 20% of the cycle is a static pause at the start; 80% is a scroll segment with `ease-in-out` — slow departure, accelerating mid-scroll, slow arrival (train feel). Speed target ~50px/s for the scroll portion: `duration = max(5s, shiftPx / 40)`.
+
+**Measurement:** JS measures `scrollWidth` before and after adding `.marquee-active` to get exact shift. If the browser returns a stale value (no reflow of `::after`), fallback is `textPx + 24`.
+
+### Play-once vs. loop state machine
+
+| State | Flag | Trigger |
+|---|---|---|
+| Stopped | — | Clear queue; text too short to overflow |
+| Playing once | `_marqueeOnce = true` | Auto-start: app load, new track, queue add |
+| Looping | `_marqueeOnce = false` | User tap while stopped or once |
+| Stopping | `_marqueeStopping = true` | User tap while looping |
+
+Stop (both once and user-stopping) fires on `animationiteration` — always at a clean cycle boundary so the text snaps back to position 0 invisibly.
+
+**Tap toggle (`toggleMarquee`):**
+- Stopped → start looping
+- Once → upgrade to loop seamlessly (clear `_marqueeOnce`, animation keeps going)
+- Looping → schedule stop at cycle end (add `.marquee-stopping`, dims text to `opacity: 0.8`)
+- Stopping → cancel stop
+
+`updateMarquee(el, once=true)` always resets all flags and restarts. Call with `once=false` to start in loop mode directly (tap-to-start path). The `_marqueeIterHandler` property stores the active `animationiteration` listener so it can be removed on restart.
 
 ---
 

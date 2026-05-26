@@ -410,10 +410,31 @@ function buildFlatTracksA() {
   });
 }
 
-function updateTitleA() {
-  titleA.textContent = flatTracksA.length
-    ? queueA[flatTracksA[trackIdxA].queueIdx].name
-    : 'No book loaded';
+function buildTitle(meta, fallback) {
+  if (meta?.artist && meta?.title) return `${meta.artist} — ${meta.title}`;
+  if (meta?.title) return meta.title;
+  return fallback;
+}
+
+function updateTitleA(autoStart = false) {
+  if (!flatTracksA.length) {
+    titleA.textContent = 'No audio queued';
+    updateMarquee(titleA);  // clears any running animation; text too short to restart
+    return;
+  }
+  const track = flatTracksA[trackIdxA];
+  const meta = metaCache.get(metaUrl(track.root, track.file));
+  titleA.textContent = buildTitle(meta, baseName(track.file));
+  if (autoStart) updateMarquee(titleA);
+  if (!meta) {
+    prefetchMetadata(track.root, track.file).then(m => {
+      if (flatTracksA[trackIdxA] === track) {
+        titleA.textContent = buildTitle(m, baseName(track.file));
+        // Restart only if already scrolling (needs remeasure); respect stopped state
+        if (titleA.classList.contains('marquee-active')) updateMarquee(titleA);
+      }
+    });
+  }
 }
 
 function updateTrackCountA() {
@@ -427,7 +448,7 @@ async function addToQueueA(root, folder) {
   if (!files.length) return;
   queueA.push({ root, folder, files, name: folder.split('/').pop() });
   buildFlatTracksA();
-  updateTitleA();
+  updateTitleA(true);
   updateTrackCountA();
   if (queuePanelMode === 'a') renderQueuePanel('a');
   if (!audioA.src) playTrackA(0, false);
@@ -437,7 +458,7 @@ async function addToQueueA(root, folder) {
 function addSingleFileToQueueA(root, folder, filePath, displayName) {
   queueA.push({ root, folder, files: [filePath], name: displayName });
   buildFlatTracksA();
-  updateTitleA();
+  updateTitleA(true);
   updateTrackCountA();
   if (queuePanelMode === 'a') renderQueuePanel('a');
   if (!audioA.src) playTrackA(flatTracksA.length - 1, false);
@@ -463,7 +484,7 @@ function playTrackA(flatIdx, autoplay = true) {
   audioA.src = audioUrl(root, file);
   audioA.load();
   if (autoplay) audioA.play();
-  updateTitleA();
+  updateTitleA(true);
   updateTrackCountA();
   updateAlbumArt(artA, artAPh, root, file);
   refreshQueuePanelActive('a');
@@ -501,10 +522,77 @@ function buildFlatTracksB() {
   });
 }
 
-function updateTitleB() {
-  titleB.textContent = flatTracksB.length
-    ? queueB[flatTracksB[trackIdxB].queueIdx].name
-    : 'No music queued';
+function updateTitleB(autoStart = false) {
+  if (!flatTracksB.length) {
+    titleB.textContent = 'No audio queued';
+    updateMarquee(titleB);  // clears any running animation; text too short to restart
+    return;
+  }
+  const track = flatTracksB[trackIdxB];
+  const meta = metaCache.get(metaUrl(track.root, track.file));
+  titleB.textContent = buildTitle(meta, baseName(track.file));
+  if (autoStart) updateMarquee(titleB);
+  if (!meta) {
+    prefetchMetadata(track.root, track.file).then(m => {
+      if (flatTracksB[trackIdxB] === track) {
+        titleB.textContent = buildTitle(m, baseName(track.file));
+        if (titleB.classList.contains('marquee-active')) updateMarquee(titleB);
+      }
+    });
+  }
+}
+
+// once=true: play one cycle then stop (auto-start). once=false: loop until tapped (tap-start).
+function updateMarquee(titleEl, once = true) {
+  titleEl.classList.remove('marquee-active', 'marquee-stopping');
+  titleEl._marqueeStopping = false;
+  titleEl._marqueeOnce = false;
+  if (titleEl._marqueeIterHandler) {
+    titleEl.removeEventListener('animationiteration', titleEl._marqueeIterHandler);
+    titleEl._marqueeIterHandler = null;
+  }
+  titleEl.removeAttribute('data-text');
+  requestAnimationFrame(() => {
+    if (titleEl.scrollWidth - titleEl.offsetWidth <= 4) return;
+    const textPx = titleEl.scrollWidth;
+    titleEl.dataset.text = titleEl.textContent;
+    titleEl.classList.add('marquee-active');
+    const totalPx = titleEl.scrollWidth;
+    const shiftPx = totalPx > textPx ? totalPx - textPx : textPx + 24;
+    const durS = Math.max(5, shiftPx / 40).toFixed(1);
+    titleEl.style.setProperty('--marquee-shift', `${shiftPx}px`);
+    titleEl.style.setProperty('--marquee-duration', `${durS}s`);
+    titleEl._marqueeOnce = once;
+    function onIteration() {
+      if (titleEl._marqueeOnce || titleEl._marqueeStopping) {
+        titleEl.classList.remove('marquee-active', 'marquee-stopping');
+        titleEl._marqueeStopping = false;
+        titleEl._marqueeOnce = false;
+        titleEl.removeEventListener('animationiteration', onIteration);
+        titleEl._marqueeIterHandler = null;
+      }
+    }
+    titleEl._marqueeIterHandler = onIteration;
+    titleEl.addEventListener('animationiteration', onIteration);
+  });
+}
+
+function toggleMarquee(titleEl) {
+  if (!titleEl.classList.contains('marquee-active')) {
+    // Stopped — start looping
+    updateMarquee(titleEl, false);
+  } else if (titleEl._marqueeOnce) {
+    // Playing once — upgrade to loop seamlessly
+    titleEl._marqueeOnce = false;
+  } else if (titleEl._marqueeStopping) {
+    // Cancel pending stop
+    titleEl._marqueeStopping = false;
+    titleEl.classList.remove('marquee-stopping');
+  } else {
+    // Looping — schedule stop at end of this cycle
+    titleEl._marqueeStopping = true;
+    titleEl.classList.add('marquee-stopping');
+  }
 }
 
 function updateTrackCountB() {
@@ -518,7 +606,7 @@ async function addToQueueB(root, folder) {
   if (!files.length) return;
   queueB.push({ root, folder, files, name: folder.split('/').pop() });
   buildFlatTracksB();
-  updateTitleB();
+  updateTitleB(true);
   updateTrackCountB();
   if (queuePanelMode === 'b') renderQueuePanel('b');
   if (!audioB.src) playTrackB(0, false);
@@ -528,7 +616,7 @@ async function addToQueueB(root, folder) {
 function addSingleFileToQueueB(root, folder, filePath, displayName) {
   queueB.push({ root, folder, files: [filePath], name: displayName });
   buildFlatTracksB();
-  updateTitleB();
+  updateTitleB(true);
   updateTrackCountB();
   if (queuePanelMode === 'b') renderQueuePanel('b');
   if (!audioB.src) playTrackB(flatTracksB.length - 1, false);
@@ -554,7 +642,7 @@ function playTrackB(flatIdx, autoplay = true) {
   audioB.src = audioUrl(root, file);
   audioB.load();
   if (autoplay) audioB.play();
-  updateTitleB();
+  updateTitleB(true);
   updateTrackCountB();
   updateAlbumArt(artB, artBPh, root, file);
   refreshQueuePanelActive('b');
@@ -796,6 +884,9 @@ function refreshQueuePanelActive(mode) {
 
 btnQueueA.addEventListener('click', () => openQueuePanel('a'));
 btnQueueB.addEventListener('click', () => openQueuePanel('b'));
+
+titleA.parentElement.addEventListener('click', () => toggleMarquee(titleA));
+titleB.parentElement.addEventListener('click', () => toggleMarquee(titleB));
 
 btnSheetClose.addEventListener('click', closeQueuePanel);
 btnSheetClear.addEventListener('click', () => {
@@ -1214,7 +1305,7 @@ async function restoreState() {
       if (queueA.length) {
         buildFlatTracksA();
         trackIdxA = Math.min(s.playerA.trackIndex || 0, flatTracksA.length - 1);
-        updateTitleA();
+        updateTitleA(true);
         updateTrackCountA();
         const { root, file } = flatTracksA[trackIdxA];
         audioA.src = audioUrl(root, file);
@@ -1236,7 +1327,7 @@ async function restoreState() {
       if (queueB.length) {
         buildFlatTracksB();
         trackIdxB = Math.min(s.playerB.trackIndex || 0, flatTracksB.length - 1);
-        updateTitleB();
+        updateTitleB(true);
         updateTrackCountB();
         const { root, file } = flatTracksB[trackIdxB];
         audioB.src = audioUrl(root, file);

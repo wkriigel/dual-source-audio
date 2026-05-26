@@ -366,26 +366,56 @@ body {
 .track-strip {
   width: 100%;
   flex-shrink: 0;
-  background: var(--track-strip-bg);
+  background: var(--display-bg);
   border-bottom: 2px solid var(--cover-bg);
   padding: calc(var(--ts) * 0.15) calc(var(--ts) * 0.6);
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
   min-height: calc(var(--ts) * 1.8);
   z-index: 1;
 }
 
+/* Left-align only when a title is actively scrolling */
+.track-strip:has(.marquee-active) {
+  justify-content: flex-start;
+}
+
 .track-strip-text {
-  font-size: var(--ts);
+  display: inline-block;
+  font-size: calc(var(--ts) * 0.85);
   font-weight: 600;
   color: var(--track-text);
   letter-spacing: 0.1em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  text-align: center;
   max-width: 100%;
+  text-shadow: 0 0 8px rgba(255, 141, 40, 0.45);
+  transition: opacity 300ms ease;
+}
+
+.track-strip-text.marquee-stopping {
+  opacity: 0.8;
+}
+
+.track-strip-text.marquee-active {
+  overflow: visible;
+  text-overflow: clip;
+  animation: track-marquee var(--marquee-duration, 8s) linear infinite;
+}
+
+/* Seamless loop: ::after duplicates the text with a ♪ separator */
+.track-strip-text.marquee-active::after {
+  content: "      ♪      " attr(data-text);
+}
+
+/* Pause at start; ease-in-out on the scroll segment for train-like feel */
+@keyframes track-marquee {
+  0%   { transform: translateX(0); }
+  20%  { transform: translateX(0); animation-timing-function: ease-in-out; }
+  100% { transform: translateX(calc(-1 * var(--marquee-shift, 0px))); }
 }
 
 .cover-inset {
@@ -892,7 +922,6 @@ body {
 #overlay-sheet {
   position: fixed;
   inset: 0;
-  height: 100dvh;
   z-index: 100;
   overflow: hidden;
   visibility: hidden;
