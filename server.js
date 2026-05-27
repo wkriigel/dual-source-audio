@@ -7,6 +7,14 @@ const mm = require('music-metadata');
 const app = express();
 const PORT = process.env.PORT || 8080;
 
+const LOG_FILE = path.join(__dirname, 'logs', 'gapless-debug.jsonl');
+const logsDir  = path.join(__dirname, 'logs');
+if (!fs.existsSync(logsDir)) fs.mkdirSync(logsDir);
+
+function writeLog(data) {
+  fs.appendFileSync(LOG_FILE, JSON.stringify({ ts: new Date().toISOString(), ...data }) + '\n');
+}
+
 const AUDIO_EXTENSIONS = new Set(['.mp3', '.m4a', '.m4b']);
 const CONTENT_TYPES = { '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.m4b': 'audio/mp4' };
 
@@ -212,6 +220,68 @@ app.get('/albumart', async (req, res) => {
 
   artCache.set(resolved, null);
   res.status(404).end();
+});
+
+// Gapless playback metadata
+const gaplessCache = new Map();
+
+app.get('/gapless', async (req, res) => {
+  const resolved = resolveAudioPath(req.query.root, req.query.path);
+  if (!resolved) return res.status(400).json({ error: 'Invalid root or path' });
+  if (!fs.existsSync(resolved)) return res.status(404).json({ error: 'File not found' });
+
+  if (gaplessCache.has(resolved)) return res.json(gaplessCache.get(resolved));
+
+  try {
+    const meta = await mm.parseFile(resolved, { duration: true, includeChapters: false });
+    const duration = meta.format.duration || null;
+
+    let encoderDelay = null;
+    let encoderPadding = null;
+    let totalSamples = null;
+    let source = null;
+
+    // 1. iTunSMPB ID3 tag — preferred, format-agnostic
+    const nativeTags = meta.native || {};
+    for (const tagSet of Object.values(nativeTags)) {
+      const tag = tagSet.find(t => t.id === 'iTunSMPB');
+      if (tag) {
+        const parts = String(tag.value).trim().split(/\s+/);
+        if (parts.length >= 4) {
+          encoderDelay   = parseInt(parts[1], 16);
+          encoderPadding = parseInt(parts[2], 16);
+          totalSamples   = parseInt(parts[3], 16);
+          source = 'iTunSMPB';
+        }
+        break;
+      }
+    }
+
+    // 2. music-metadata format fields (may be parsed from stream header)
+    if (source === null && meta.format.encoderDelay != null) {
+      encoderDelay   = meta.format.encoderDelay;
+      encoderPadding = meta.format.encoderPadding || 0;
+      totalSamples   = null;
+      source = 'format';
+    }
+
+    const result = source
+      ? { source, encoderDelay, encoderPadding, totalSamples, duration }
+      : { source: null, duration };
+
+    gaplessCache.set(resolved, result);
+    writeLog({ event: 'gapless_query', file: req.query.path, ...result });
+    res.json(result);
+  } catch (err) {
+    writeLog({ event: 'gapless_error', file: req.query.path, error: err.message });
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Client-side diagnostic log ingestion
+app.post('/log', (req, res) => {
+  writeLog(req.body);
+  res.json({ ok: true });
 });
 
 // State persistence
