@@ -99,10 +99,18 @@ Track title text in the `.track-strip` bar is truncated with ellipsis when it ov
 
 ---
 
-### Deck 2 Loop Toggle Button
-*Priority: Medium. Loop logic already exists in the audio engine — needs a UI control.*
+### Queue End Behavior — Loop B / Auto-Stop Both
+*Priority: Medium. Two paired controls for how the players behave at queue boundaries.*
 
-Deck 2 has loop mode built into the playback engine but no button to toggle it from the player. Add a loop button to Deck 2's control area. When active, queue repeats from the start after the last track. The button should follow the same latch pattern as play/pause (`.btn-pressed` while active).
+**Loop Deck B button**: toggle on Deck 2's control area; when active, queue wraps from last track back to track 0. Latch pattern (`.btn-pressed` while active). Engine already advances with `% flatTracksB.length` — the button just needs to expose this as a user-controlled flag.
+
+**Auto-stop button**: when Deck A's queue ends, stop both decks (Deck B included). Currently hardcoded on — make it a toggleable button. Natural use case: set an audiobook queue, set music, let both play, have everything stop when the book ends.
+
+**Pre-buffering interactions (note for implementation):**
+- Loop B ON: when pre-buffering and on the last B track, load track 0 as the preload target (not nothing)
+- Loop B OFF: when on the last B track, don't preload — queue ends there
+- Auto-stop ON: when A is on its last track, skip pre-buffering for A (nothing follows); B is unaffected and continues pre-buffering normally
+- Auto-stop OFF: A ends independently; B keeps playing and pre-buffering as usual
 
 ---
 

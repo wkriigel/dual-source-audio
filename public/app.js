@@ -1,7 +1,9 @@
 // ─── DOM refs ─────────────────────────────────────────────────────────────────
 
 const audioA      = document.getElementById('audio-a');
+const audioA2     = document.getElementById('audio-a2');
 const audioB      = document.getElementById('audio-b');
+const audioB2     = document.getElementById('audio-b2');
 const btnAPlay    = document.getElementById('btn-a-play');
 const btnAPause   = document.getElementById('btn-a-pause');
 const btnAPrev    = document.getElementById('btn-a-prev');
@@ -62,6 +64,10 @@ const LEVEL_KNOB = Object.freeze({
   centerY: 126.5,
 });
 
+// Active/preload pointers — swap on auto-advance for gapless playback
+let activeA = audioA, preloadA = audioA2;
+let activeB = audioB, preloadB = audioB2;
+
 // ─── Web Audio (single AudioContext — iOS dual-stream architecture) ───────────
 
 let audioCtx, gainNodeA, gainNodeB;
@@ -73,12 +79,13 @@ function initAudioContext() {
   if (audioCtx) return;
   audioCtx = new (window.AudioContext || window.webkitAudioContext)();
 
-  const srcA = audioCtx.createMediaElementSource(audioA);
-  const srcB = audioCtx.createMediaElementSource(audioB);
+  // All four elements created at init — createMediaElementSource is one-time-per-element
   gainNodeA = audioCtx.createGain();
   gainNodeB = audioCtx.createGain();
-  srcA.connect(gainNodeA); gainNodeA.connect(audioCtx.destination);
-  srcB.connect(gainNodeB); gainNodeB.connect(audioCtx.destination);
+  [audioA, audioA2].forEach(el => audioCtx.createMediaElementSource(el).connect(gainNodeA));
+  [audioB, audioB2].forEach(el => audioCtx.createMediaElementSource(el).connect(gainNodeB));
+  gainNodeA.connect(audioCtx.destination);
+  gainNodeB.connect(audioCtx.destination);
   applyMix(mixBalance);
 
   analyserA = audioCtx.createAnalyser(); analyserA.fftSize = 2048;
@@ -98,10 +105,10 @@ function initAudioContext() {
   audioCtx.onstatechange = () => {
     const state = audioCtx.state;
     if (state === 'interrupted' || state === 'suspended') {
-      const pa = !audioA.paused, pb = !audioB.paused;
+      const pa = !activeA.paused, pb = !activeB.paused;
       if (pa || pb) {
         resumeA = pa; resumeB = pb;
-        audioA.pause(); audioB.pause();
+        activeA.pause(); activeB.pause();
       }
     }
   };
@@ -303,11 +310,11 @@ levelKnobWrap.addEventListener('pointercancel', onKnobUp);
 
 
 function updateSeekVisualA(frac) {
-  grillA.style.setProperty('--sp', frac ?? (audioA.duration ? audioA.currentTime / audioA.duration : 0));
+  grillA.style.setProperty('--sp', frac ?? (activeA.duration ? activeA.currentTime / activeA.duration : 0));
 }
 
 function updateSeekVisualB(frac) {
-  grillB.style.setProperty('--sp', frac ?? (audioB.duration ? audioB.currentTime / audioB.duration : 0));
+  grillB.style.setProperty('--sp', frac ?? (activeB.duration ? activeB.currentTime / activeB.duration : 0));
 }
 
 function smartShorten(names) {
@@ -389,7 +396,7 @@ function updateQueueTimeA() {
   if (!flatTracksA.length) { queueTimeA.textContent = ''; return; }
   const total = calcQueueDuration(flatTracksA);
   if (!total) { queueTimeA.textContent = ''; return; }
-  const pos = calcQueuePosition(flatTracksA, trackIdxA, audioA.currentTime);
+  const pos = calcQueuePosition(flatTracksA, trackIdxA, activeA.currentTime);
   queueTimeA.textContent = `${formatTime(pos)} of ${formatTime(total)}`;
 }
 
@@ -397,7 +404,7 @@ function updateQueueTimeB() {
   if (!flatTracksB.length) { queueTimeB.textContent = ''; return; }
   const total = calcQueueDuration(flatTracksB);
   if (!total) { queueTimeB.textContent = ''; return; }
-  const pos = calcQueuePosition(flatTracksB, trackIdxB, audioB.currentTime);
+  const pos = calcQueuePosition(flatTracksB, trackIdxB, activeB.currentTime);
   queueTimeB.textContent = `${formatTime(pos)} of ${formatTime(total)}`;
 }
 
@@ -451,7 +458,7 @@ async function addToQueueA(root, folder) {
   updateTitleA(true);
   updateTrackCountA();
   if (queuePanelMode === 'a') renderQueuePanel('a');
-  if (!audioA.src) playTrackA(0, false);
+  if (!activeA.src) playTrackA(0, false);
   saveNow();
 }
 
@@ -461,13 +468,14 @@ function addSingleFileToQueueA(root, folder, filePath, displayName) {
   updateTitleA(true);
   updateTrackCountA();
   if (queuePanelMode === 'a') renderQueuePanel('a');
-  if (!audioA.src) playTrackA(flatTracksA.length - 1, false);
+  if (!activeA.src) playTrackA(flatTracksA.length - 1, false);
   saveNow();
 }
 
 function clearQueueA() {
   queueA = []; flatTracksA = []; trackIdxA = 0;
-  audioA.pause(); audioA.src = '';
+  activeA.pause(); activeA.src = '';
+  preloadA.removeAttribute('src');
   setPlayerButtons('a', 'idle');
   clearAlbumArt(artA, artAPh);
   updateTitleA();
@@ -481,23 +489,34 @@ function playTrackA(flatIdx, autoplay = true) {
   if (flatIdx < 0 || flatIdx >= flatTracksA.length) return;
   trackIdxA = flatIdx;
   const { root, file } = flatTracksA[flatIdx];
-  audioA.src = audioUrl(root, file);
-  audioA.load();
-  if (autoplay) audioA.play();
+  activeA.src = audioUrl(root, file);
+  activeA.load();
+  if (autoplay) activeA.play();
   updateTitleA(true);
   updateTrackCountA();
   updateAlbumArt(artA, artAPh, root, file);
   refreshQueuePanelActive('a');
   updateMediaSession();
+  preloadNextA();
 }
 
 function advanceA() {
   if (!flatTracksA.length) return;
   if (trackIdxA < flatTracksA.length - 1) {
-    playTrackA(trackIdxA + 1);
+    // Swap to the pre-buffered element; old active will load the next-next track
+    [activeA, preloadA] = [preloadA, activeA];
+    trackIdxA++;
+    activeA.play();
+    updateTitleA(true);
+    updateTrackCountA();
+    const { root, file } = flatTracksA[trackIdxA];
+    updateAlbumArt(artA, artAPh, root, file);
+    refreshQueuePanelActive('a');
+    updateMediaSession();
+    preloadNextA();
     saveNow();
   } else {
-    audioA.pause(); audioB.pause();
+    activeA.pause(); activeB.pause();
     setPlayerButtons('a', 'idle');
     setPlaybackState('paused');
     saveNow();
@@ -506,8 +525,8 @@ function advanceA() {
 
 function rewindA() {
   if (!flatTracksA.length) return;
-  if (audioA.currentTime > 5) {
-    audioA.currentTime = Math.max(0, audioA.currentTime - 30);
+  if (activeA.currentTime > 5) {
+    activeA.currentTime = Math.max(0, activeA.currentTime - 30);
   } else if (trackIdxA > 0) {
     playTrackA(trackIdxA - 1);
   }
@@ -609,7 +628,7 @@ async function addToQueueB(root, folder) {
   updateTitleB(true);
   updateTrackCountB();
   if (queuePanelMode === 'b') renderQueuePanel('b');
-  if (!audioB.src) playTrackB(0, false);
+  if (!activeB.src) playTrackB(0, false);
   saveNow();
 }
 
@@ -619,13 +638,14 @@ function addSingleFileToQueueB(root, folder, filePath, displayName) {
   updateTitleB(true);
   updateTrackCountB();
   if (queuePanelMode === 'b') renderQueuePanel('b');
-  if (!audioB.src) playTrackB(flatTracksB.length - 1, false);
+  if (!activeB.src) playTrackB(flatTracksB.length - 1, false);
   saveNow();
 }
 
 function clearQueueB() {
   queueB = []; flatTracksB = []; trackIdxB = 0;
-  audioB.pause(); audioB.src = '';
+  activeB.pause(); activeB.src = '';
+  preloadB.removeAttribute('src');
   setPlayerButtons('b', 'idle');
   clearAlbumArt(artB, artBPh);
   updateTitleB();
@@ -639,19 +659,48 @@ function playTrackB(flatIdx, autoplay = true) {
   if (flatIdx < 0 || flatIdx >= flatTracksB.length) return;
   trackIdxB = flatIdx;
   const { root, file } = flatTracksB[flatIdx];
-  audioB.src = audioUrl(root, file);
-  audioB.load();
-  if (autoplay) audioB.play();
+  activeB.src = audioUrl(root, file);
+  activeB.load();
+  if (autoplay) activeB.play();
   updateTitleB(true);
   updateTrackCountB();
   updateAlbumArt(artB, artBPh, root, file);
   refreshQueuePanelActive('b');
+  preloadNextB();
 }
 
 function advanceB() {
   if (!flatTracksB.length) return;
-  playTrackB((trackIdxB + 1) % flatTracksB.length);
+  [activeB, preloadB] = [preloadB, activeB];
+  trackIdxB = (trackIdxB + 1) % flatTracksB.length;
+  activeB.play();
+  updateTitleB(true);
+  updateTrackCountB();
+  const { root, file } = flatTracksB[trackIdxB];
+  updateAlbumArt(artB, artBPh, root, file);
+  refreshQueuePanelActive('b');
+  preloadNextB();
   saveNow();
+}
+
+// ─── Pre-buffer ───────────────────────────────────────────────────────────────
+
+function preloadNextA() {
+  if (trackIdxA + 1 >= flatTracksA.length) {
+    preloadA.removeAttribute('src');
+    return;
+  }
+  const { root, file } = flatTracksA[trackIdxA + 1];
+  preloadA.src = audioUrl(root, file);
+  preloadA.load();
+}
+
+function preloadNextB() {
+  if (!flatTracksB.length) return;
+  const nextIdx = (trackIdxB + 1) % flatTracksB.length;
+  const { root, file } = flatTracksB[nextIdx];
+  preloadB.src = audioUrl(root, file);
+  preloadB.load();
 }
 
 // ─── Queue panel ──────────────────────────────────────────────────────────────
@@ -918,49 +967,54 @@ qpItems.addEventListener('click', () => {
 
 // ─── Player A event listeners ─────────────────────────────────────────────────
 
-audioA.addEventListener('play', () => {
-  setPlayerButtons('a', 'playing');
-  setPlaybackState('playing');
-  updateMediaSession();
-});
-audioA.addEventListener('pause', () => {
-  // stopFlagA redirects to 'idle' when stop was pressed while playing.
-  const state = stopFlagA ? 'idle' : 'paused';
-  stopFlagA = false;
-  setPlayerButtons('a', state);
-  setPlaybackState('paused');
-  saveNow();
-});
-audioA.addEventListener('ended', advanceA);
-audioA.addEventListener('timeupdate', () => {
-  if (seekingA || !audioA.duration) return;
-  seekA.value = (audioA.currentTime / audioA.duration) * 100;
-  updateSeekVisualA();
-  updateQueueTimeA();
-  scheduleSave();
-});
-audioA.addEventListener('loadedmetadata', () => {
-  seekA.value = 0;
-  updateSeekVisualA(0);
+[audioA, audioA2].forEach(el => {
+  el.addEventListener('play', () => {
+    if (el !== activeA) return;
+    setPlayerButtons('a', 'playing');
+    setPlaybackState('playing');
+    updateMediaSession();
+  });
+  el.addEventListener('pause', () => {
+    if (el !== activeA) return;
+    // stopFlagA redirects to 'idle' when stop was pressed while playing.
+    const state = stopFlagA ? 'idle' : 'paused';
+    stopFlagA = false;
+    setPlayerButtons('a', state);
+    setPlaybackState('paused');
+    saveNow();
+  });
+  el.addEventListener('ended', () => { if (el === activeA) advanceA(); });
+  el.addEventListener('timeupdate', () => {
+    if (el !== activeA || seekingA || !el.duration) return;
+    seekA.value = (el.currentTime / el.duration) * 100;
+    updateSeekVisualA();
+    updateQueueTimeA();
+    scheduleSave();
+  });
+  el.addEventListener('loadedmetadata', () => {
+    if (el !== activeA) return;
+    seekA.value = 0;
+    updateSeekVisualA(0);
+  });
 });
 
 btnAPlay.addEventListener('click', async () => {
-  if (!flatTracksA.length || !audioA.paused) return;
+  if (!flatTracksA.length || !activeA.paused) return;
   initAudioContext(); await resumeWithFade();
-  audioA.play();
+  activeA.play();
 });
 btnAPause.addEventListener('click', async () => {
   if (!flatTracksA.length) return;
-  if (audioA.paused) { initAudioContext(); await resumeWithFade(); audioA.play(); }
-  else audioA.pause();
+  if (activeA.paused) { initAudioContext(); await resumeWithFade(); activeA.play(); }
+  else activeA.pause();
 });
 btnAStop.addEventListener('click', () => {
   // playing  → flag set; pause event will resolve to 'idle' not 'paused'
   // paused   → audio already stopped; clear latch directly (no event fires)
   // idle     → no-op
-  if (!audioA.paused) {
+  if (!activeA.paused) {
     stopFlagA = true;
-    audioA.pause();
+    activeA.pause();
   } else {
     setPlayerButtons('a', 'idle');
   }
@@ -969,20 +1023,20 @@ btnAPrev.addEventListener('click', rewindA);
 btnANext.addEventListener('click', advanceA);
 btnARev.addEventListener('click', () => {
   if (!flatTracksA.length) return;
-  audioA.currentTime = Math.max(0, audioA.currentTime - 30);
+  activeA.currentTime = Math.max(0, activeA.currentTime - 30);
 });
 btnACue.addEventListener('click', () => {
-  if (!flatTracksA.length || !audioA.duration) return;
-  audioA.currentTime = Math.min(audioA.duration - 0.5, audioA.currentTime + 30);
+  if (!flatTracksA.length || !activeA.duration) return;
+  activeA.currentTime = Math.min(activeA.duration - 0.5, activeA.currentTime + 30);
 });
 
 btnBRev.addEventListener('click', () => {
   if (!flatTracksB.length) return;
-  audioB.currentTime = Math.max(0, audioB.currentTime - 30);
+  activeB.currentTime = Math.max(0, activeB.currentTime - 30);
 });
 btnBCue.addEventListener('click', () => {
-  if (!flatTracksB.length || !audioB.duration) return;
-  audioB.currentTime = Math.min(audioB.duration - 0.5, audioB.currentTime + 30);
+  if (!flatTracksB.length || !activeB.duration) return;
+  activeB.currentTime = Math.min(activeB.duration - 0.5, activeB.currentTime + 30);
 });
 
 // Small knob rotation — SVG transform attribute (rotate(angle, cx, cy)) instead of CSS transforms.
@@ -1047,54 +1101,59 @@ seekA.addEventListener('input', () => {
   updateSeekVisualA(frac);
 });
 seekA.addEventListener('change', () => {
-  audioA.currentTime = (seekA.value / 100) * (audioA.duration || 0);
+  activeA.currentTime = (seekA.value / 100) * (activeA.duration || 0);
   seekingA = false;
   saveNow();
 });
 
 // ─── Player B event listeners ─────────────────────────────────────────────────
 
-audioB.addEventListener('play', () => {
-  setPlayerButtons('b', 'playing');
-  setPlaybackState('playing');
-});
-audioB.addEventListener('pause', () => {
-  // stopFlagB redirects to 'idle' when stop was pressed while playing.
-  const state = stopFlagB ? 'idle' : 'paused';
-  stopFlagB = false;
-  setPlayerButtons('b', state);
-  saveNow();
-});
-audioB.addEventListener('ended', advanceB);
-audioB.addEventListener('timeupdate', () => {
-  if (seekingB || !audioB.duration) return;
-  seekB.value = (audioB.currentTime / audioB.duration) * 100;
-  updateSeekVisualB();
-  updateQueueTimeB();
-  scheduleSave();
-});
-audioB.addEventListener('loadedmetadata', () => {
-  seekB.value = 0;
-  updateSeekVisualB(0);
+[audioB, audioB2].forEach(el => {
+  el.addEventListener('play', () => {
+    if (el !== activeB) return;
+    setPlayerButtons('b', 'playing');
+    setPlaybackState('playing');
+  });
+  el.addEventListener('pause', () => {
+    if (el !== activeB) return;
+    // stopFlagB redirects to 'idle' when stop was pressed while playing.
+    const state = stopFlagB ? 'idle' : 'paused';
+    stopFlagB = false;
+    setPlayerButtons('b', state);
+    saveNow();
+  });
+  el.addEventListener('ended', () => { if (el === activeB) advanceB(); });
+  el.addEventListener('timeupdate', () => {
+    if (el !== activeB || seekingB || !el.duration) return;
+    seekB.value = (el.currentTime / el.duration) * 100;
+    updateSeekVisualB();
+    updateQueueTimeB();
+    scheduleSave();
+  });
+  el.addEventListener('loadedmetadata', () => {
+    if (el !== activeB) return;
+    seekB.value = 0;
+    updateSeekVisualB(0);
+  });
 });
 
 btnBPlay.addEventListener('click', async () => {
-  if (!flatTracksB.length || !audioB.paused) return;
+  if (!flatTracksB.length || !activeB.paused) return;
   initAudioContext(); await resumeWithFade();
-  audioB.play();
+  activeB.play();
 });
 btnBPause.addEventListener('click', async () => {
   if (!flatTracksB.length) return;
-  if (audioB.paused) { initAudioContext(); await resumeWithFade(); audioB.play(); }
-  else audioB.pause();
+  if (activeB.paused) { initAudioContext(); await resumeWithFade(); activeB.play(); }
+  else activeB.pause();
 });
 btnBStop.addEventListener('click', () => {
   // playing  → flag set; pause event will resolve to 'idle' not 'paused'
   // paused   → audio already stopped; clear latch directly (no event fires)
   // idle     → no-op
-  if (!audioB.paused) {
+  if (!activeB.paused) {
     stopFlagB = true;
-    audioB.pause();
+    activeB.pause();
   } else {
     setPlayerButtons('b', 'idle');
   }
@@ -1110,7 +1169,7 @@ seekB.addEventListener('input', () => {
   updateSeekVisualB(frac);
 });
 seekB.addEventListener('change', () => {
-  audioB.currentTime = (seekB.value / 100) * (audioB.duration || 0);
+  activeB.currentTime = (seekB.value / 100) * (activeB.duration || 0);
   seekingB = false;
   saveNow();
 });
@@ -1121,8 +1180,8 @@ document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'visible' && audioCtx) {
     await resumeWithFade();
     setTimeout(() => {
-      if (resumeA) audioA.play(); else audioA.pause();
-      if (resumeB) audioB.play(); else audioB.pause();
+      if (resumeA) activeA.play(); else activeA.pause();
+      if (resumeB) activeB.play(); else activeB.pause();
       resumeA = false; resumeB = false;
     }, 100);
   }
@@ -1231,13 +1290,13 @@ function updateMediaSession() {
 
   navigator.mediaSession.setActionHandler('play', async () => {
     await resumeWithFade();
-    if (resumeA) audioA.play();
-    if (resumeB) audioB.play();
-    if (!resumeA && !resumeB && flatTracksA.length) audioA.play();
+    if (resumeA) activeA.play();
+    if (resumeB) activeB.play();
+    if (!resumeA && !resumeB && flatTracksA.length) activeA.play();
     setPlaybackState('playing');
   });
   navigator.mediaSession.setActionHandler('pause', () => {
-    audioA.pause(); audioB.pause();
+    activeA.pause(); activeB.pause();
     resumeA = false; resumeB = false;
     setPlaybackState('paused');
   });
@@ -1268,12 +1327,12 @@ function saveNow() {
     playerA: {
       queue:      queueA.map(q => ({ root: q.root, folder: q.folder })),
       trackIndex: trackIdxA,
-      position:   audioA.currentTime || 0,
+      position:   activeA.currentTime || 0,
     },
     playerB: {
       queue:      queueB.map(q => ({ root: q.root, folder: q.folder })),
       trackIndex: trackIdxB,
-      position:   audioB.currentTime || 0,
+      position:   activeB.currentTime || 0,
     },
   };
   fetch('/state', {
@@ -1308,12 +1367,13 @@ async function restoreState() {
         updateTitleA(true);
         updateTrackCountA();
         const { root, file } = flatTracksA[trackIdxA];
-        audioA.src = audioUrl(root, file);
-        audioA.load();
+        activeA.src = audioUrl(root, file);
+        activeA.load();
         updateAlbumArt(artA, artAPh, root, file);
         const pos = s.playerA.position || 0;
-        if (pos > 0) audioA.addEventListener('loadedmetadata', () => { audioA.currentTime = pos; }, { once: true });
+        if (pos > 0) activeA.addEventListener('loadedmetadata', () => { activeA.currentTime = pos; }, { once: true });
         flatTracksA.forEach(t => prefetchMetadata(t.root, t.file).then(() => updateQueueTimeA()));
+        preloadNextA();
       }
     }
 
@@ -1330,12 +1390,13 @@ async function restoreState() {
         updateTitleB(true);
         updateTrackCountB();
         const { root, file } = flatTracksB[trackIdxB];
-        audioB.src = audioUrl(root, file);
-        audioB.load();
+        activeB.src = audioUrl(root, file);
+        activeB.load();
         updateAlbumArt(artB, artBPh, root, file);
         const pos = s.playerB.position || 0;
-        if (pos > 0) audioB.addEventListener('loadedmetadata', () => { audioB.currentTime = pos; }, { once: true });
+        if (pos > 0) activeB.addEventListener('loadedmetadata', () => { activeB.currentTime = pos; }, { once: true });
         flatTracksB.forEach(t => prefetchMetadata(t.root, t.file).then(() => updateQueueTimeB()));
+        preloadNextB();
       }
     }
 

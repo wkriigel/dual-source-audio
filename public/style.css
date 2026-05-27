@@ -413,9 +413,16 @@ body {
 
 /* Pause at start; ease-in-out on the scroll segment for train-like feel */
 @keyframes track-marquee {
-  0%   { transform: translateX(0); }
-  20%  { transform: translateX(0); animation-timing-function: ease-in-out; }
-  100% { transform: translateX(calc(-1 * var(--marquee-shift, 0px))); }
+  0% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(0);
+    animation-timing-function: ease-in-out;
+  }
+  100% {
+    transform: translateX(calc(-1 * var(--marquee-shift, 0px)));
+  }
 }
 
 .cover-inset {
