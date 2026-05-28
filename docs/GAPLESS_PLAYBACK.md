@@ -4,6 +4,81 @@
 
 ---
 
+## Current Implementation Status (2026-05-28, session 2)
+
+All four chunks from the plan are complete. Player B uses `AudioBufferSourceNode` with trimming. Natural track transitions use a **concat buffer** approach to avoid hardware transients (see below).
+
+### Scenario Inventory
+
+| Scenario | Cause | Solution | Status |
+|---|---|---|---|
+| Natural transition — gap | Problem 2: JS event loop scheduling delay | Pre-schedule next source via Web Audio timeline | ✅ Fixed — `ended_fired.delta` now <5ms |
+| Natural transition — click (CBR MP3, no gapless metadata) | iOS hardware transient at `AudioBufferSourceNode.start()` — gain ramps confirmed irrelevant | Concat buffer: one node plays both tracks, no `start()` at boundary | ⚠️ Implemented, pending device test |
+| Natural transition — click (iTunSMPB files) | None expected — `trimBuffer` removes encoder silence | `trimBuffer` applied after decode | ✅ Handled |
+| Play from pause/stop | Instantaneous gain step on source start | `linearRampToValueAtTime(1, startAt + 0.015)` in `startBSource` | ✅ Fixed |
+| Pause/Stop | Source ending abruptly | `setTargetAtTime(0, t, 0.003)` + `stop(t + 0.015)` | ✅ Fixed |
+| Next (skip) | Old source not faded out before new source starts | `hadSource=true` path: fade out, start new source 15ms later | ✅ Fixed |
+| +30s / -30s seek | Same as skip | `seekBTo` → `startBSource(newPos, true)` | ✅ Fixed |
+| Drag seek bar | Same as skip | `seekBTo` → `startBSource(newPos, true)` | ✅ Fixed |
+| Prev (to different track) | Track starts with non-zero amplitude + short ramp | 15ms fade-in ramp | ✅ Fixed |
+| Lock screen resume (Player B) | Media session 'play' called `activeB.play()` instead of `startBSource` | Fixed handler to use `startBSource(bPauseOffset ?? 0, true)` | ✅ Fixed |
+| Stream mode (>10 min) clicks | `activeB` connected directly to `gainNodeB` — no gain control | `gainBStream` GainNode inserted; all `activeB.play()` ramp 0→1 | ✅ Fixed |
+| Very long track (>10 min) | OOM in `decodeAudioData` on iOS | `activeB` stream fallback via `gainBStream` | ✅ Correct approach |
+
+### The Concat Buffer Approach (Natural Transitions)
+
+**Problem diagnosed (2026-05-28):** Boundary analysis confirmed encoder silence (sample ~576) is correctly covered by any gain ramp. A 50ms diagnostic fade-in was verified scheduled correctly. Yet the click persisted. Logs showed no `clip_detected` at the `gapless_swap` boundary. Conclusion: iOS WebKit emits a hardware-level transient at `AudioBufferSourceNode.start()` time regardless of gain state — it's below the signal chain, not within it.
+
+**Solution:** `tryScheduleNext` now:
+1. Builds a single `AudioBuffer` containing `bBuffer` samples followed by `bNextBuffer` samples
+2. Crossfades from the current `bSource` to this concat source (15ms, content identical at crossover)
+3. Sets a `bConcatBoundaryTimer` to fire `onConcatBoundary()` ~100ms before the track boundary
+4. `onConcatBoundary` updates `bBuffer`, `bDuration`, `bTrackStartTime`, `trackIdxB`, triggers preload of next-next track
+
+No `AudioBufferSourceNode.start()` fires at the track boundary — the same node traverses it. The hardware transient (if any) occurs at concat source creation time, masked by the crossfade.
+
+**New state variables:** `bConcatBoundaryTimer` (setTimeout handle), `bConcatBoundaryTime` (audioCtx time of boundary).
+
+**Cleanup:** `bConcatBoundaryTimer` must be cleared in `startBSource`, `pauseBSource`, `clearQueueB`, and jump-to-track path.
+
+### Key Invariants
+
+- `gainBFade` is the ONLY mechanism for declicking of `AudioBufferSourceNode` sources. Never start or stop without coordinating it.
+- `gainBStream` is the equivalent for stream mode (`activeB` HTMLAudioElement).
+- `cancelScheduledValues(t)` in `startBSource` cancels any pending gain schedules — correct when user navigates manually.
+- `bConcatBoundaryTimer` must be cleared whenever `bSource` is replaced (any `startBSource` call).
+
+---
+
+## Troubleshooting Rubric — Audio Clips / Clicks
+
+When a new clip appears after a change, work through this before touching code:
+
+### Step 1 — Identify which action causes it
+Test each independently: natural transition, play, pause, stop, prev, next, +30s, -30s, drag seek. Clips from different actions have different root causes.
+
+### Step 2 — Read the log
+Look for the action's `btn_click` event, then the resulting `track_started` or `pause_b`. Check:
+- `ctxState` — should be `'running'`. If `'suspended'` or `'interrupted'`, the AudioContext was not resumed first.
+- `hadSource` in `track_started` — `true` means the old-source fade-out path ran; `false` means it didn't.
+- `startAt` — for `hadSource=true`, should be `now + 0.015`. If equal to `now`, the delay is missing.
+- `ended_fired.delta` — >5ms means the pre-scheduled source missed and `advanceB()` was called instead of `gapless_swap`.
+
+### Step 3 — Identify the cause category
+
+| Category | Symptom | Fix |
+|---|---|---|
+| Instantaneous gain step | Click correlates to exact action, same amplitude every time | Add `linearRamp` or `setTargetAtTime` before gain change |
+| Source overlap | Two tracks audible simultaneously then click | Delay new source start by at least fade-out duration (`now + 0.015`) |
+| Waveform discontinuity | Click loudness scales with track volume; tracks starting with audio at t=0 are worse | Crossfade on `gainBFade` at boundary |
+| Gain schedule race | Click only on rapid actions or after seeks | `cancelScheduledValues` before setting new schedule; check `hadSource` flag is correct |
+| AudioContext not running | Silence rather than click, or action has no effect | Always `await resumeWithFade()` before `startBSource` in user-triggered paths |
+
+### Step 4 — Verify without guessing
+Add `postLog` to confirm which gain values are scheduled at the time of the click. Don't assume — the AudioContext timeline and the JS event loop decouple in non-obvious ways on iOS.
+
+---
+
 ## Acceptance Criterion
 
 **Zero perceptible gap for continuous music split into tracks.**
