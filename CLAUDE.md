@@ -11,6 +11,8 @@ Read these docs in order — they are current and maintained:
 3. `docs/UX_NOTES.md` — current friction and feature ideas
 
 For UI/design decisions: `docs/DESIGN_GUIDELINES.md`
+For player/transport control conventions: `docs/PLAYER_CONVENTIONS.md`
+For gapless playback architecture and troubleshooting: `docs/GAPLESS_PLAYBACK.md`
 For operational details: `docs/MAINTENANCE.md`
 
 ## Working method

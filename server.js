@@ -270,7 +270,18 @@ app.get('/gapless', async (req, res) => {
       : { source: null, duration };
 
     gaplessCache.set(resolved, result);
-    writeLog({ event: 'gapless_query', file: req.query.path, ...result });
+    writeLog({
+      event: 'gapless_query', file: req.query.path, ...result,
+      // raw diagnostics — remove once metadata path is confirmed working
+      _format: {
+        encoderDelay:   meta.format.encoderDelay   ?? null,
+        encoderPadding: meta.format.encoderPadding ?? null,
+        codec:          meta.format.codec          ?? null,
+        tool:           meta.format.tool           ?? null,
+        codecProfile:   meta.format.codecProfile   ?? null,
+      },
+      _nativeKeys: Object.keys(meta.native || {}),
+    });
     res.json(result);
   } catch (err) {
     writeLog({ event: 'gapless_error', file: req.query.path, error: err.message });

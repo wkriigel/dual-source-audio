@@ -64,7 +64,28 @@ All endpoints documented in `MAINTENANCE.md`. Key points:
 
 ### Frontend
 
-Single-page app. Two `<audio>` elements routed through a single `AudioContext` via `MediaElementSource → GainNode → destination`. The mix crossfader controls relative gain between the two GainNodes using equal-power curves.
+Single-page app. Single `AudioContext` with an equal-power crossfader (`gainNodeA` / `gainNodeB`).
+
+**Player A (Deck 1):** `<audio>` element (`activeA`) → `MediaElementSource` → `gainNodeA` → `analyserA` → `destination`. Standard HTML audio, handles long-form streaming natively.
+
+**Player B (Deck 2):** `AudioBufferSourceNode` (`bSource`) → `gainBFade` → `gainNodeB` → `analyserB` → `destination`. Fully Web Audio API — no `<audio>` element. This is required for gapless playback and declicking via gain automation.
+
+**CRITICAL:** Because Player B uses `AudioBufferSourceNode`, not an `<audio>` element, all Player B lifecycle ops must go through `startBSource()` / `pauseBSource()`. Never call `activeB.play()` / `activeB.pause()` for Player B — `activeB` is an HTML audio element that has no relationship to what Player B is actually playing. This mistake breaks lock screen resume (and any other code path that routes through `activeB`).
+
+**Player B state variables:**
+```
+bSource         — live AudioBufferSourceNode (null when paused/stopped)
+bNextSource     — pre-scheduled next-track node (null if not yet scheduled)
+bBuffer         — decoded AudioBuffer for current track
+bNextBuffer     — decoded AudioBuffer for next track (preloaded)
+bTrackStartTime — audioCtx.currentTime when current track started (at offset=0)
+bPauseOffset    — seconds into track when paused (null if playing)
+bDuration       — duration of current buffer
+bIsPlaying      — JS-level playing flag (mirrors bSource != null while playing)
+bNextLoadToken  — incremented on each preload request to cancel stale results
+bRestorePos     — position to restore on first play after a cold page load
+gainBFade       — GainNode between bSource outputs and gainNodeB; used for declicking
+```
 
 **Queue model** (both players symmetric):
 ```
@@ -98,6 +119,59 @@ SVG elements with `mix-blend-mode` inside `<button>` elements have GPU compositi
 
 **Same-origin audio only:**
 `createMediaElementSource` with cross-origin audio is completely silent — no error, no console warning. Audio must be served from the same origin as the page.
+
+**Player B lock screen resume:**
+The `navigator.mediaSession` 'play' and 'pause' handlers must explicitly handle Player B via `startBSource()` / `pauseBSource()`. The handlers used to call `activeB.play()` which silently failed — `activeB` is an HTMLAudioElement with no connection to what Player B is actually playing via Web Audio. Pattern to follow:
+```js
+// 'play' handler
+if (resumeB && bBuffer) startBSource(bPauseOffset ?? 0, true);
+resumeA = false; resumeB = false; // clear flags so visibilitychange doesn't double-resume
+
+// 'pause' handler
+if (bIsPlaying) pauseBSource();
+```
+The `visibilitychange` handler correctly calls `startBSource` already — the bug was only in the media session handler.
+
+**Player B memory limit (10 min) — preload only:**
+`decodeAudioData` on a 2-hour file OOMs on iOS. `preloadNextBBuffer` checks duration via `/gapless` before downloading the audio file — if the NEXT track is >600s, preload is silently skipped (logs `preload_skip_long`). The transition to that track will have a brief gap, which is acceptable. Directly playing a long track (as the current track) is always attempted — `playTrackB` tries and shows `"Load failed"` if decode fails. Long tracks are better suited to Player A (streaming `<audio>` element), but Player B will attempt them.
+
+---
+
+## Player B Audio Patterns — Follow These
+
+**Declicking principle:** `AudioBufferSourceNode` cannot fade — it starts at full amplitude. All audible transitions (play, pause, seek, skip, lock resume) must go through `gainBFade`. Never start or stop a source without coordinating the gain.
+
+**`gainBFade` gain state machine:**
+- Playing: `gainBFade.gain = 1`
+- Fading out (before stop): `setTargetAtTime(0, t, 0.003)` (exponential, 3ms τ). Stop source at `t + 0.015` (5 τ ≈ silence).
+- New source starts after live source: `startAt = now + 0.015`. `setValueAtTime(0, startAt)` + `linearRampToValueAtTime(1, startAt + 0.015)`.
+- New source with no live source (fresh play/resume): `setValueAtTime(0, now)` + `linearRampToValueAtTime(1, now + 0.015)`.
+- Pre-scheduled gapless crossfade: schedule `1→0` over 15ms ending at `endTime`, then `0→1` over 15ms starting at `endTime`. Masks waveform discontinuity at CBR MP3 track boundaries.
+
+**Gapless flow:**
+1. `startBSource` → `preloadNextBBuffer` (async, fetches+decodes next track)
+2. `preloadNextBBuffer` → `tryScheduleNext` when buffer ready
+3. `tryScheduleNext` schedules crossfade gain on `gainBFade` + `bNextSource.start(endTime)`
+4. `onBSourceEnded` fires → if `bNextSource` exists: swap state vars without touching gain (`gapless_swap`); else `advanceB()`
+
+**Key invariant:** `cancelScheduledValues(t)` in `startBSource` cancels the pre-scheduled crossfade when the user manually navigates. This is correct — the crossfade is only valid for the pre-scheduled source, which is canceled too.
+
+**`AudioBufferSourceNode` one-shot:** Once started, cannot be paused or restarted. For seek/pause: stop the old node (via gain fade + `stop(t+0.015)`), create a new node. Every seek creates a new source.
+
+**Logging for debugging:** Player B has detailed client-side logging via `postLog()` → POST `/log` → `logs/gapless-debug.jsonl`. Events to look for when debugging:
+
+| Event | Meaning |
+|---|---|
+| `btn_click` | Button fired — check `ctxState`, `bIsPlaying`, `bBuffer` |
+| `track_started` | `startBSource` completed — check `hadSource`, `startAt`, `ctxState` |
+| `pause_b` | `pauseBSource` called — check `position`, `ctxState` |
+| `ctx_state_change` | AudioContext interrupted/suspended (lock screen) |
+| `visibility_change` | Screen lock/unlock — check `resumeB`, `bBuffer`, `bPauseOffset` |
+| `mediasession_play` | Lock screen play pressed — check `resumeB`, `bBuffer` |
+| `next_scheduled` | Pre-scheduled source created for gapless |
+| `gapless_swap` | Natural track transition completed gaplessly |
+| `ended_fired` | Source ended — `delta` is how late vs expected (should be <5ms) |
+| `preload_skip_long` | Next track >10 min, preload silently skipped |
 
 ---
 

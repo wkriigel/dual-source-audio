@@ -230,7 +230,6 @@ let stopFlagB   = false;
 // Player B AudioBufferSourceNode state
 let bBuffer        = null;   // current decoded AudioBuffer
 let bNextBuffer    = null;   // pre-decoded next track
-let bNextSource          = null;   // pre-scheduled next AudioBufferSourceNode (legacy, kept for safety cleanup)
 let bSource              = null;   // current AudioBufferSourceNode
 let bConcatBoundaryTimer = null;   // setTimeout handle — fires state update at track boundary inside concat buffer
 let bConcatBoundaryTime  = null;   // audioCtx time when next track's content begins in the concat buffer
@@ -304,6 +303,42 @@ function trimBuffer(buf, delayFrames, totalFrames) {
   return out;
 }
 
+// Parse LAME gapless info from raw MP3 bytes before decodeAudioData transfers the buffer.
+// LAME CBR files embed encoder delay + padding in the Info/Xing frame's LAME extension tag.
+// Returns { delay, padding } in samples, or null if not found.
+function parseLameGapless(arrayBuf) {
+  const b = new Uint8Array(arrayBuf);
+  let pos = 0;
+  // Skip ID3v2 tag
+  if (b.length > 10 && b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) {
+    const sz = ((b[6] & 0x7F) << 21) | ((b[7] & 0x7F) << 14) | ((b[8] & 0x7F) << 7) | (b[9] & 0x7F);
+    pos = 10 + sz + (b[5] & 0x10 ? 10 : 0);
+  }
+  // Find first MP3 sync word
+  const limit = Math.min(b.length - 4, pos + 4096);
+  while (pos < limit && !(b[pos] === 0xFF && (b[pos+1] & 0xE0) === 0xE0)) pos++;
+  if (pos >= limit) return null;
+  // Side info size depends on MPEG version and channel mode
+  const mpegVer  = (b[pos+1] >> 3) & 0x3;   // 3=MPEG1, 2=MPEG2, 0=MPEG2.5
+  const chanMode = (b[pos+3] >> 6) & 0x3;    // 3=mono
+  const sideInfo = mpegVer === 3 ? (chanMode === 3 ? 17 : 32) : (chanMode === 3 ? 9 : 17);
+  // Xing/Info is the first 4 bytes of the frame's main data
+  const xingPos = pos + 4 + sideInfo;
+  if (xingPos + 4 > b.length) return null;
+  const xSig = String.fromCharCode(b[xingPos], b[xingPos+1], b[xingPos+2], b[xingPos+3]);
+  if (xSig !== 'Xing' && xSig !== 'Info') return null;
+  // LAME extension is at fixed offset 120 from Xing/Info tag
+  // (LAME always writes all Xing fields: 4 sig + 4 flags + 4 frames + 4 bytes + 100 TOC + 4 quality = 120)
+  const lamePos = xingPos + 120;
+  if (lamePos + 22 > b.length) return null;
+  if (String.fromCharCode(b[lamePos], b[lamePos+1], b[lamePos+2], b[lamePos+3]) !== 'LAME') return null;
+  // Gapless bytes 19-21 of LAME tag: high 12 bits = encoder delay, low 12 bits = encoder padding
+  const delay   = (b[lamePos+19] << 4) | (b[lamePos+20] >> 4);
+  const padding = ((b[lamePos+20] & 0xF) << 8) | b[lamePos+21];
+  if (delay === 0 && padding === 0) return null;
+  return { delay, padding };
+}
+
 async function fetchAndDecodeB(root, file, knownGapless) {
   initAudioContext();
   // If gapless was already fetched by the caller, skip re-fetching it
@@ -314,19 +349,38 @@ async function fetchAndDecodeB(root, file, knownGapless) {
   if (!audioRes.ok) throw new Error(`audio ${audioRes.status}`);
   const gapless  = knownGapless ?? (gaplessRes?.ok ? await gaplessRes.json().catch(() => null) : null);
   const arrayBuf = await audioRes.arrayBuffer();
+  // Parse LAME binary header before decodeAudioData transfers the buffer
+  const lameInfo = !gapless?.source ? parseLameGapless(arrayBuf) : null;
   const decoded  = await audioCtx.decodeAudioData(arrayBuf);
-  const delay    = gapless?.source ? (gapless.encoderDelay   ?? 0) : 0;
-  const padding  = gapless?.source ? (gapless.encoderPadding ?? 0) : 0;
-  const total    = (gapless?.source && gapless.totalSamples)
+  let delay   = gapless?.source ? (gapless.encoderDelay   ?? 0) : 0;
+  let padding = gapless?.source ? (gapless.encoderPadding ?? 0) : 0;
+  let total   = (gapless?.source && gapless.totalSamples)
     ? gapless.totalSamples
     : (decoded.length - delay - padding);
-  const buffer   = trimBuffer(decoded, delay, Math.max(0, total));
-  postLog({ event: 'decoded', deck: 'b', file, delay, padding, total, duration: buffer.duration, source: gapless?.source ?? null });
+  let trimSource = gapless?.source ?? null;
+  if (!gapless?.source) {
+    if (lameInfo) {
+      // Primary: exact delay/padding from LAME binary header
+      delay = lameInfo.delay; padding = lameInfo.padding;
+      total = decoded.length - delay - padding; trimSource = 'lame_header';
+    } else if (decoded.length > 2400) {
+      // Fallback: scan PCM for encoder silence. Threshold 0.02 clears LAME ringing (~0.001) while staying well
+      // below real audio onset (~0.1+). Only runs when LAME header is absent.
+      const ch = decoded.getChannelData(0);
+      let d = 0; while (d < 1200 && Math.abs(ch[d]) < 0.02) d++;
+      let p = 0; while (p < 1200 && Math.abs(ch[ch.length - 1 - p]) < 0.02) p++;
+      if (d > 0 || p > 0) {
+        delay = d; padding = p; total = decoded.length - d - p; trimSource = 'heuristic';
+      }
+    }
+  }
+  const buffer = trimBuffer(decoded, delay, Math.max(0, total));
+  postLog({ event: 'decoded', deck: 'b', file, delay, padding, total, duration: buffer.duration, source: trimSource });
   return { buffer, gapless };
 }
 
 function tryScheduleNext() {
-  if (!bNextBuffer || !bIsPlaying || !audioCtx || bNextSource || bConcatBoundaryTimer) return;
+  if (!bNextBuffer || !bIsPlaying || !audioCtx || bConcatBoundaryTimer) return;
   const now     = audioCtx.currentTime;
   const endTime = bTrackStartTime + bDuration;
   if (endTime - now < 0.5) return; // need margin to build concat and crossfade cleanly
@@ -336,11 +390,28 @@ function tryScheduleNext() {
   // which can emit a hardware-level transient on iOS regardless of gain automation.
   const sr    = audioCtx.sampleRate;
   const numCh = Math.max(bBuffer.numberOfChannels, bNextBuffer.numberOfChannels);
-  const concat = new AudioBuffer({ length: bBuffer.length + bNextBuffer.length, numberOfChannels: numCh, sampleRate: sr });
+  // Overlap-add crossfade: blend last xLen samples of track N with first xLen samples of track N+1.
+  // Equal-power weights (cos²+sin²=1) keep volume constant through the transition — no V-dip.
+  // Total buffer is xLen samples shorter than a plain concat.
+  const xLen = Math.min(64, (bBuffer.length >> 1), (bNextBuffer.length >> 1));
+  const concatLen = bBuffer.length + bNextBuffer.length - xLen;
+  const concat = new AudioBuffer({ length: concatLen, numberOfChannels: numCh, sampleRate: sr });
   for (let c = 0; c < numCh; c++) {
-    const dst = concat.getChannelData(c);
-    dst.set(c < bBuffer.numberOfChannels     ? bBuffer.getChannelData(c)     : new Float32Array(bBuffer.length),     0);
-    dst.set(c < bNextBuffer.numberOfChannels ? bNextBuffer.getChannelData(c) : new Float32Array(bNextBuffer.length), bBuffer.length);
+    const dst  = concat.getChannelData(c);
+    const srcN  = c < bBuffer.numberOfChannels     ? bBuffer.getChannelData(c)     : new Float32Array(bBuffer.length);
+    const srcN1 = c < bNextBuffer.numberOfChannels ? bNextBuffer.getChannelData(c) : new Float32Array(bNextBuffer.length);
+    // Pre-crossfade: track N up to the blend region
+    dst.set(srcN.subarray(0, bBuffer.length - xLen), 0);
+    // Crossfade region: equal-power blend of tail of N and head of N+1
+    const blendStart = bBuffer.length - xLen;
+    for (let i = 0; i < xLen; i++) {
+      const t   = i / xLen;
+      const wN  = Math.cos(t * Math.PI * 0.5);   // 1→0
+      const wN1 = Math.sin(t * Math.PI * 0.5);   // 0→1
+      dst[blendStart + i] = srcN[blendStart + i] * wN + srcN1[i] * wN1;
+    }
+    // Post-crossfade: track N+1 after the blend region
+    dst.set(srcN1.subarray(xLen), bBuffer.length);
   }
 
   // Crossfade from current bSource to the concat source.
@@ -364,8 +435,19 @@ function tryScheduleNext() {
   bConcatBoundaryTime  = endTime;
   bConcatBoundaryTimer = setTimeout(() => onConcatBoundary(concatSrc), Math.max(50, (endTime - now) * 1000 - 100));
 
-  postLog({ event: 'next_scheduled', deck: 'b', technique: 'concat_buffer',
-            concatLen: concat.length, boundaryAt: endTime, timeUntil: endTime - now,
+  // Log PCM values at the join point — tells us if silence is still present (trimming wrong)
+  // or if the join is amplitude-discontinuous (waveform discontinuity)
+  const ch0End   = bBuffer.getChannelData(0);
+  const ch0Start = bNextBuffer.getChannelData(0);
+  const lastSamples  = Array.from(ch0End.subarray(Math.max(0, bBuffer.length - 8)));
+  const firstSamples = Array.from(ch0Start.subarray(0, Math.min(8, bNextBuffer.length)));
+  postLog({ event: 'boundary_waveform', deck: 'b',
+            lastAbs:  Math.max(...lastSamples.map(v => Math.abs(v))),
+            firstAbs: Math.max(...firstSamples.map(v => Math.abs(v))),
+            last8: lastSamples.map(v => +v.toFixed(4)),
+            first8: firstSamples.map(v => +v.toFixed(4)) });
+  postLog({ event: 'next_scheduled', deck: 'b', technique: 'overlap_add',
+            concatLen: concat.length, xLen, boundaryAt: endTime, timeUntil: endTime - now,
             audioCtxNow: now });
 }
 
@@ -407,10 +489,6 @@ function startBSource(offset = 0, fadeIn = false, trigger = 'unknown') {
   if (bStreamMode) { activeB.pause(); bStreamMode = false; }
   if (bConcatBoundaryTimer) { clearTimeout(bConcatBoundaryTimer); bConcatBoundaryTimer = null; bConcatBoundaryTime = null; }
   const hadSource = !!bSource;
-  if (bNextSource) {
-    try { bNextSource.stop(); } catch(e) {}
-    bNextSource = null;
-  }
   if (bSource) {
     bSource._manual = true;
     const t = audioCtx.currentTime;
@@ -479,10 +557,6 @@ function pauseBSource() {
             position: Math.min(audioCtx.currentTime - bTrackStartTime, bDuration),
             ctxState: audioCtx.state });
   if (bConcatBoundaryTimer) { clearTimeout(bConcatBoundaryTimer); bConcatBoundaryTimer = null; bConcatBoundaryTime = null; }
-  if (bNextSource) {
-    try { bNextSource.stop(); } catch(e) {}
-    bNextSource = null;
-  }
   const now    = audioCtx.currentTime;
   bPauseOffset = Math.min(now - bTrackStartTime, bDuration);
   bIsPlaying   = false;
@@ -935,7 +1009,6 @@ function clearQueueB() {
   if (bConcatBoundaryTimer) { clearTimeout(bConcatBoundaryTimer); bConcatBoundaryTimer = null; bConcatBoundaryTime = null; }
   queueB = []; flatTracksB = []; trackIdxB = 0;
   if (bSource) { bSource._manual = true; try { bSource.stop(); } catch(e) {} bSource = null; }
-  if (bNextSource) { try { bNextSource.stop(); } catch(e) {} bNextSource = null; }
   bBuffer = null; bNextBuffer = null; bIsPlaying = false; bPauseOffset = null;
   bDuration = 0; bRestorePos = 0; ++bNextLoadToken;
   setPlayerButtons('b', 'idle');
@@ -966,7 +1039,6 @@ async function playTrackB(flatIdx, autoplay = true, trigger = 'play') {
     bSource = null;
   }
   if (bConcatBoundaryTimer) { clearTimeout(bConcatBoundaryTimer); bConcatBoundaryTimer = null; bConcatBoundaryTime = null; }
-  if (bNextSource) { try { bNextSource.stop(); } catch(e) {} bNextSource = null; }
   bIsPlaying = false; bPauseOffset = null; bBuffer = null; bNextBuffer = null; ++bNextLoadToken;
   trackIdxB = flatIdx;
   const { root, file } = flatTracksB[flatIdx];
