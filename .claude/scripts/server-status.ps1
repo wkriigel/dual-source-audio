@@ -1,4 +1,4 @@
-# Deterministic server status check — replaces Claude guessing or token-spending on this
+﻿# Deterministic server status check — replaces Claude guessing or token-spending on this
 $tcp = Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue
 if ($tcp) {
     $proc = Get-Process -Id $tcp.OwningProcess -ErrorAction SilentlyContinue

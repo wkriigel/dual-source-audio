@@ -1,4 +1,4 @@
-# Gathers git state for commit review. Run before drafting a commit message.
+﻿# Gathers git state for commit review. Run before drafting a commit message.
 Write-Host "=== STATUS ===" -ForegroundColor Cyan
 git status --short
 

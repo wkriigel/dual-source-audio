@@ -6,7 +6,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "powershell -NoProfile -Command \"try{$s=[Console]::In.ReadToEnd()}catch{$s=''};if($s -match 'server[.]js'){Write-Host 'server.js edited - restart: node server.js'}\""
+            "command": "pwsh",
+            "args": ["-NoProfile", "-File", ".claude/scripts/on-edit.ps1"]
           }
         ]
       }
@@ -16,7 +17,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "powershell -NoProfile -Command \"Write-Host 'Session ending — run /document then /doc-checkpoint if meaningful changes were made.'\""
+            "command": "pwsh",
+            "args": ["-NoProfile", "-Command", "Write-Host 'Session ending — run /document then /doc-checkpoint if meaningful changes were made.'"]
           }
         ]
       }
