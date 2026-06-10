@@ -70,7 +70,7 @@ let activeB = audioB, preloadB = audioB2;
 
 // ─── Web Audio (single AudioContext — iOS dual-stream architecture) ───────────
 
-let audioCtx, gainNodeA, gainNodeB, gainBFade, gainBStream;
+let audioCtx, gainNodeA, gainNodeB, gainAFade, gainAStream, gainBFade, gainBStream;
 let analyserA, analyserB, meterStateA, meterStateB;
 let bClipCheck = 0; // frames remaining to watch for amplitude jump after a transition
 let mixBalance = 0;
@@ -83,11 +83,15 @@ function initAudioContext() {
   // All four elements created at init — createMediaElementSource is one-time-per-element
   gainNodeA = audioCtx.createGain();
   gainNodeB = audioCtx.createGain();
-  gainBFade   = audioCtx.createGain(); // declick layer — AudioBufferSourceNodes connect here
-  gainBStream = audioCtx.createGain(); // declick layer — <audio> stream element connects here
+  gainAFade   = audioCtx.createGain(); // declick — A AudioBufferSourceNodes connect here
+  gainAStream = audioCtx.createGain(); // declick — A <audio> stream fallback connects here
+  gainBFade   = audioCtx.createGain(); // declick — B AudioBufferSourceNodes connect here
+  gainBStream = audioCtx.createGain(); // declick — B <audio> stream fallback connects here
+  gainAFade.connect(gainNodeA);
+  gainAStream.connect(gainNodeA);
   gainBFade.connect(gainNodeB);
   gainBStream.connect(gainNodeB);
-  [audioA, audioA2].forEach(el => audioCtx.createMediaElementSource(el).connect(gainNodeA));
+  [audioA, audioA2].forEach(el => audioCtx.createMediaElementSource(el).connect(gainAStream));
   [audioB, audioB2].forEach(el => audioCtx.createMediaElementSource(el).connect(gainBStream));
   gainNodeA.connect(audioCtx.destination);
   gainNodeB.connect(audioCtx.destination);
@@ -109,14 +113,14 @@ function initAudioContext() {
 
   audioCtx.onstatechange = () => {
     const state = audioCtx.state;
-    postLog({ event: 'ctx_state_change', state, bIsPlaying, bBuffer: !!bBuffer, resumeA, resumeB });
+    postLog({ event: 'ctx_state_change', state, aIsPlaying, bIsPlaying, aBuffer: !!aBuffer, bBuffer: !!bBuffer, resumeA, resumeB });
     if (state === 'interrupted' || state === 'suspended') {
-      const pa = !activeA.paused;
+      const pa = aIsPlaying;
       const pb = bIsPlaying;
       if (pa || pb) {
         resumeA = pa; resumeB = pb;
-        activeA.pause();
-        if (pb) pauseBSource();
+        if (pa) pauseSource('a');
+        if (pb) pauseSource('b');
       }
     }
   };
@@ -215,11 +219,6 @@ let queueA      = []; // [{ root, folder, files:[], name }]
 let flatTracksA = []; // [{ queueIdx, root, file }]
 let trackIdxA   = 0;
 let seekingA    = false;
-// stopFlagA/B: set by the stop handler before calling audio.pause().
-// iOS Safari fires the pause event asynchronously, so we cannot call
-// setPlayerButtons('idle') in the same tick as pause(). The flag lets
-// the pause listener resolve to 'idle' instead of 'paused'.
-let stopFlagA   = false;
 
 let queueB      = [];
 let flatTracksB = [];
@@ -240,6 +239,20 @@ let bIsPlaying     = false;
 let bNextLoadToken = 0;      // increment to cancel stale preloads
 let bRestorePos    = 0;      // position to restore on first play after state load
 let bStreamMode    = false;  // true when using activeB (<audio>) for tracks too long to decode
+
+// Player A AudioBufferSourceNode state — symmetric with B; see GAPLESS_PLAYBACK.md
+let aBuffer        = null;
+let aNextBuffer    = null;
+let aSource              = null;
+let aConcatBoundaryTimer = null;
+let aConcatBoundaryTime  = null;
+let aTrackStartTime = 0;
+let aPauseOffset   = null;
+let aDuration      = 0;
+let aIsPlaying     = false;
+let aNextLoadToken = 0;
+let aRestorePos    = 0;
+let aStreamMode    = false;  // true when using audioA (<audio>) for tracks too long to decode
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -286,11 +299,42 @@ function postLog(data) {
   fetch('/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }).catch(() => {});
 }
 
-function getCurrentTimeB() {
-  if (bStreamMode) return activeB.currentTime;
-  if (bPauseOffset !== null) return bPauseOffset;
-  if (!bIsPlaying || !audioCtx) return bRestorePos;
-  return Math.max(0, Math.min(audioCtx.currentTime - bTrackStartTime, bDuration));
+// Accessor object for per-deck engine state — lets shared engine functions read/write
+// deck-specific variables without branching at every reference.
+function getDeck(deck) {
+  const a = deck === 'a';
+  return {
+    get buf()     { return a ? aBuffer            : bBuffer; },            set buf(v)    { if(a) aBuffer            = v; else bBuffer            = v; },
+    get nxt()     { return a ? aNextBuffer        : bNextBuffer; },        set nxt(v)    { if(a) aNextBuffer        = v; else bNextBuffer        = v; },
+    get src()     { return a ? aSource            : bSource; },            set src(v)    { if(a) aSource            = v; else bSource            = v; },
+    get cbt()     { return a ? aConcatBoundaryTimer : bConcatBoundaryTimer; }, set cbt(v){ if(a) aConcatBoundaryTimer = v; else bConcatBoundaryTimer = v; },
+    get cbtime()  { return a ? aConcatBoundaryTime  : bConcatBoundaryTime; },  set cbtime(v){ if(a) aConcatBoundaryTime  = v; else bConcatBoundaryTime  = v; },
+    get tst()     { return a ? aTrackStartTime    : bTrackStartTime; },    set tst(v)    { if(a) aTrackStartTime    = v; else bTrackStartTime    = v; },
+    get po()      { return a ? aPauseOffset       : bPauseOffset; },       set po(v)     { if(a) aPauseOffset       = v; else bPauseOffset       = v; },
+    get dur()     { return a ? aDuration          : bDuration; },          set dur(v)    { if(a) aDuration          = v; else bDuration          = v; },
+    get playing() { return a ? aIsPlaying         : bIsPlaying; },         set playing(v){ if(a) aIsPlaying         = v; else bIsPlaying         = v; },
+    get token()   { return a ? aNextLoadToken     : bNextLoadToken; },     set token(v)  { if(a) aNextLoadToken     = v; else bNextLoadToken     = v; },
+    get rpos()    { return a ? aRestorePos        : bRestorePos; },        set rpos(v)   { if(a) aRestorePos        = v; else bRestorePos        = v; },
+    get stream()  { return a ? aStreamMode        : bStreamMode; },        set stream(v) { if(a) aStreamMode        = v; else bStreamMode        = v; },
+    get gFade()   { return a ? gainAFade          : gainBFade; },
+    get gStream() { return a ? gainAStream        : gainBStream; },
+    get stEl()    { return a ? audioA             : activeB; },
+    get tracks()  { return a ? flatTracksA        : flatTracksB; },
+    get tidx()    { return a ? trackIdxA          : trackIdxB; },          set tidx(v)   { if(a) trackIdxA          = v; else trackIdxB          = v; },
+    get seeker()  { return a ? seekA              : seekB; },
+    id: deck,
+  };
+}
+
+function getCurrentTime(deck) {
+  const a = deck === 'a';
+  if (a ? aStreamMode : bStreamMode)        return a ? audioA.currentTime   : activeB.currentTime;
+  const po = a ? aPauseOffset : bPauseOffset;
+  if (po !== null) return po;
+  if (!(a ? aIsPlaying : bIsPlaying) || !audioCtx) return a ? aRestorePos  : bRestorePos;
+  const tst = a ? aTrackStartTime : bTrackStartTime;
+  const dur = a ? aDuration       : bDuration;
+  return Math.max(0, Math.min(audioCtx.currentTime - tst, dur));
 }
 
 function trimBuffer(buf, delayFrames, totalFrames) {
@@ -339,7 +383,7 @@ function parseLameGapless(arrayBuf) {
   return { delay, padding };
 }
 
-async function fetchAndDecodeB(root, file, knownGapless) {
+async function fetchAndDecode(deck, root, file, knownGapless) {
   initAudioContext();
   // If gapless was already fetched by the caller, skip re-fetching it
   const [audioRes, gaplessRes] = await Promise.all([
@@ -375,228 +419,225 @@ async function fetchAndDecodeB(root, file, knownGapless) {
     }
   }
   const buffer = trimBuffer(decoded, delay, Math.max(0, total));
-  postLog({ event: 'decoded', deck: 'b', file, delay, padding, total, duration: buffer.duration, source: trimSource });
+  postLog({ event: 'decoded', deck, file, delay, padding, total, duration: buffer.duration, source: trimSource });
   return { buffer, gapless };
 }
 
-function tryScheduleNext() {
-  if (!bNextBuffer || !bIsPlaying || !audioCtx || bConcatBoundaryTimer) return;
+// Takes a getDeck() accessor object so callers can pass it directly without a second getDeck call.
+function tryScheduleNext(dk) {
+  if (!dk.nxt || !dk.playing || !audioCtx || dk.cbt) return;
   const now     = audioCtx.currentTime;
-  const endTime = bTrackStartTime + bDuration;
-  if (endTime - now < 0.5) return; // need margin to build concat and crossfade cleanly
+  const endTime = dk.tst + dk.dur;
+  if (endTime - now < 0.5) return;
 
-  // Build a concat buffer: full current track + full next track.
-  // Playing one continuous source avoids an AudioBufferSourceNode start() at the track boundary,
-  // which can emit a hardware-level transient on iOS regardless of gain automation.
   const sr    = audioCtx.sampleRate;
-  const numCh = Math.max(bBuffer.numberOfChannels, bNextBuffer.numberOfChannels);
-  // Overlap-add crossfade: blend last xLen samples of track N with first xLen samples of track N+1.
-  // Equal-power weights (cos²+sin²=1) keep volume constant through the transition — no V-dip.
-  // Total buffer is xLen samples shorter than a plain concat.
-  const xLen = Math.min(64, (bBuffer.length >> 1), (bNextBuffer.length >> 1));
-  const concatLen = bBuffer.length + bNextBuffer.length - xLen;
+  const numCh = Math.max(dk.buf.numberOfChannels, dk.nxt.numberOfChannels);
+  const concatLen = dk.buf.length + dk.nxt.length;
   const concat = new AudioBuffer({ length: concatLen, numberOfChannels: numCh, sampleRate: sr });
   for (let c = 0; c < numCh; c++) {
-    const dst  = concat.getChannelData(c);
-    const srcN  = c < bBuffer.numberOfChannels     ? bBuffer.getChannelData(c)     : new Float32Array(bBuffer.length);
-    const srcN1 = c < bNextBuffer.numberOfChannels ? bNextBuffer.getChannelData(c) : new Float32Array(bNextBuffer.length);
-    // Pre-crossfade: track N up to the blend region
-    dst.set(srcN.subarray(0, bBuffer.length - xLen), 0);
-    // Crossfade region: equal-power blend of tail of N and head of N+1
-    const blendStart = bBuffer.length - xLen;
-    for (let i = 0; i < xLen; i++) {
-      const t   = i / xLen;
-      const wN  = Math.cos(t * Math.PI * 0.5);   // 1→0
-      const wN1 = Math.sin(t * Math.PI * 0.5);   // 0→1
-      dst[blendStart + i] = srcN[blendStart + i] * wN + srcN1[i] * wN1;
-    }
-    // Post-crossfade: track N+1 after the blend region
-    dst.set(srcN1.subarray(xLen), bBuffer.length);
+    const dst   = concat.getChannelData(c);
+    const srcN  = c < dk.buf.numberOfChannels ? dk.buf.getChannelData(c) : new Float32Array(dk.buf.length);
+    const srcN1 = c < dk.nxt.numberOfChannels ? dk.nxt.getChannelData(c) : new Float32Array(dk.nxt.length);
+    dst.set(srcN, 0);
+    dst.set(srcN1, dk.buf.length);
   }
 
-  // Crossfade from current bSource to the concat source.
-  // Both play identical content at the crossover point — the dip is inaudible in context.
-  const offset    = Math.min(now - bTrackStartTime, bDuration - 0.02);
+  const offset    = Math.min(now - dk.tst, dk.dur - 0.02);
   const concatSrc = audioCtx.createBufferSource();
   concatSrc.buffer = concat;
-  concatSrc.connect(gainBFade);
-  concatSrc.start(now + 0.015, offset + 0.015); // picks up exactly where old source will be
-  concatSrc.onended = () => onBSourceEnded(concatSrc);
+  concatSrc.connect(dk.gFade);
+  concatSrc.start(now + 0.015, offset + 0.015);
+  concatSrc.onended = () => onSourceEnded(dk.id, concatSrc);
 
-  gainBFade.gain.cancelScheduledValues(now);
-  gainBFade.gain.setTargetAtTime(0, now, 0.003);
-  bSource._manual = true;
-  try { bSource.stop(now + 0.015); } catch(e) {}
-  gainBFade.gain.setValueAtTime(0, now + 0.015);
-  gainBFade.gain.linearRampToValueAtTime(1, now + 0.030);
-  bSource = concatSrc;
+  dk.gFade.gain.cancelScheduledValues(now);
+  dk.gFade.gain.setTargetAtTime(0, now, 0.003);
+  dk.src._manual = true;
+  try { dk.src.stop(now + 0.015); } catch(e) {}
+  dk.gFade.gain.setValueAtTime(0, now + 0.015);
+  dk.gFade.gain.linearRampToValueAtTime(1, now + 0.030);
+  dk.src = concatSrc;
 
-  // Fire state update ~100ms before the track boundary so UI updates at the right time
-  bConcatBoundaryTime  = endTime;
-  bConcatBoundaryTimer = setTimeout(() => onConcatBoundary(concatSrc), Math.max(50, (endTime - now) * 1000 - 100));
+  dk.cbtime = endTime;
+  dk.cbt = setTimeout(() => onConcatBoundary(dk.id, concatSrc), Math.max(50, (endTime - now) * 1000 - 100));
 
-  // Log PCM values at the join point — tells us if silence is still present (trimming wrong)
-  // or if the join is amplitude-discontinuous (waveform discontinuity)
-  const ch0End   = bBuffer.getChannelData(0);
-  const ch0Start = bNextBuffer.getChannelData(0);
-  const lastSamples  = Array.from(ch0End.subarray(Math.max(0, bBuffer.length - 8)));
-  const firstSamples = Array.from(ch0Start.subarray(0, Math.min(8, bNextBuffer.length)));
-  postLog({ event: 'boundary_waveform', deck: 'b',
+  const ch0End   = dk.buf.getChannelData(0);
+  const ch0Start = dk.nxt.getChannelData(0);
+  const lastSamples  = Array.from(ch0End.subarray(Math.max(0, dk.buf.length - 8)));
+  const firstSamples = Array.from(ch0Start.subarray(0, Math.min(8, dk.nxt.length)));
+  postLog({ event: 'boundary_waveform', deck: dk.id,
             lastAbs:  Math.max(...lastSamples.map(v => Math.abs(v))),
             firstAbs: Math.max(...firstSamples.map(v => Math.abs(v))),
             last8: lastSamples.map(v => +v.toFixed(4)),
             first8: firstSamples.map(v => +v.toFixed(4)) });
-  postLog({ event: 'next_scheduled', deck: 'b', technique: 'overlap_add',
-            concatLen: concat.length, xLen, boundaryAt: endTime, timeUntil: endTime - now,
+  postLog({ event: 'next_scheduled', deck: dk.id, technique: 'concat_buffer',
+            concatLen: concat.length, boundaryAt: endTime, timeUntil: endTime - now,
             audioCtxNow: now });
 }
 
-function onConcatBoundary(concatSrc) {
-  bConcatBoundaryTimer = null;
-  if (bSource !== concatSrc || !bIsPlaying) return;
-  const nextIdx       = (trackIdxB + 1) % flatTracksB.length;
-  bBuffer             = bNextBuffer;
-  bNextBuffer         = null;
-  bDuration           = bBuffer.duration;
-  bTrackStartTime     = bConcatBoundaryTime;
-  bConcatBoundaryTime = null;
-  trackIdxB           = nextIdx;
-  bClipCheck          = 2;
-  updateTitleB(true);
-  updateTrackCountB();
-  const { root, file } = flatTracksB[trackIdxB];
-  updateAlbumArt(artB, artBPh, root, file);
-  refreshQueuePanelActive('b');
-  preloadNextBBuffer();
+function onConcatBoundary(deck, concatSrc) {
+  const dk = getDeck(deck);
+  dk.cbt = null;
+  if (dk.src !== concatSrc || !dk.playing) return;
+  const isA     = deck === 'a';
+  const tracks  = dk.tracks;
+  // A doesn't loop; B wraps
+  const nextIdx = isA ? dk.tidx + 1 : (dk.tidx + 1) % tracks.length;
+  if (isA && nextIdx >= tracks.length) {
+    // A exhausted — stop both per "A ends both" convention
+    dk.playing = false; dk.src = null;
+    setPlayerButtons('a', 'idle'); setPlaybackState('paused'); saveNow(); return;
+  }
+  dk.buf = dk.nxt; dk.nxt = null;
+  dk.dur = dk.buf.duration;
+  dk.tst = dk.cbtime; dk.cbtime = null;
+  dk.tidx = nextIdx;
+  if (!isA) bClipCheck = 2;
+  if (isA) {
+    updateTitleA(true); updateTrackCountA();
+    const { root, file } = flatTracksA[trackIdxA];
+    updateAlbumArt(artA, artAPh, root, file);
+    refreshQueuePanelActive('a');
+    updateMediaSession();
+  } else {
+    updateTitleB(true); updateTrackCountB();
+    const { root, file } = flatTracksB[trackIdxB];
+    updateAlbumArt(artB, artBPh, root, file);
+    refreshQueuePanelActive('b');
+  }
+  preloadNextBuffer(deck);
   saveNow();
-  postLog({ event: 'concat_boundary', deck: 'b', newTrackIdx: trackIdxB, audioCtxNow: audioCtx?.currentTime });
+  postLog({ event: 'concat_boundary', deck, newTrackIdx: dk.tidx, audioCtxNow: audioCtx?.currentTime });
 }
 
-function onBSourceEnded(src) {
-  if (src._manual || src !== bSource) return;
-  // If concat boundary timer didn't fire yet (shouldn't happen), discard it cleanly
-  if (bConcatBoundaryTimer) { clearTimeout(bConcatBoundaryTimer); bConcatBoundaryTimer = null; bConcatBoundaryTime = null; }
-  bIsPlaying = false;
-  bSource    = null;
-  const t    = audioCtx.currentTime;
-  postLog({ event: 'ended_fired', deck: 'b', trackIdx: trackIdxB,
-            audioCtxNow: t, expectedEnd: bTrackStartTime + bDuration,
-            delta: t - (bTrackStartTime + bDuration) });
-  advanceB();
+function onSourceEnded(deck, src) {
+  const dk = getDeck(deck);
+  if (src._manual || src !== dk.src) return;
+  if (dk.cbt) { clearTimeout(dk.cbt); dk.cbt = null; dk.cbtime = null; }
+  dk.playing = false; dk.src = null;
+  const t = audioCtx.currentTime;
+  postLog({ event: 'ended_fired', deck, trackIdx: dk.tidx,
+            audioCtxNow: t, expectedEnd: dk.tst + dk.dur,
+            delta: t - (dk.tst + dk.dur) });
+  if (deck === 'a') advanceA(); else advanceB();
 }
 
-function startBSource(offset = 0, fadeIn = false, trigger = 'unknown') {
-  if (bStreamMode) { activeB.pause(); bStreamMode = false; }
-  if (bConcatBoundaryTimer) { clearTimeout(bConcatBoundaryTimer); bConcatBoundaryTimer = null; bConcatBoundaryTime = null; }
-  const hadSource = !!bSource;
-  if (bSource) {
-    bSource._manual = true;
+function startSource(deck, offset = 0, fadeIn = false, trigger = 'unknown') {
+  const dk = getDeck(deck);
+  if (dk.stream) { dk.stEl.pause(); dk.stream = false; }
+  if (dk.cbt) { clearTimeout(dk.cbt); dk.cbt = null; dk.cbtime = null; }
+  const hadSource = !!dk.src;
+  if (dk.src) {
+    dk.src._manual = true;
     const t = audioCtx.currentTime;
-    gainBFade.gain.cancelScheduledValues(t);
-    gainBFade.gain.setTargetAtTime(0, t, 0.003);
-    bSource.stop(t + 0.015);
-    bSource = null;
+    dk.gFade.gain.cancelScheduledValues(t);
+    dk.gFade.gain.setTargetAtTime(0, t, 0.003);
+    dk.src.stop(t + 0.015);
+    dk.src = null;
   }
   const src = audioCtx.createBufferSource();
-  src.buffer = bBuffer;
-  src.connect(gainBFade);
-  const now    = audioCtx.currentTime;
-  // hadSource=true: wait 15ms for old source fade-out before new source begins.
-  // hadSource=false: wait 5ms for gain=0 to settle across one audio render quantum
-  //   before the source's first sample — prevents click when previous gain was non-zero.
+  src.buffer = dk.buf;
+  src.connect(dk.gFade);
+  const now     = audioCtx.currentTime;
+  // hadSource=true: wait 15ms for old source fade-out.
+  // hadSource=false: 5ms for gain to settle across one render quantum before first sample.
   const startAt = hadSource ? now + 0.015 : now + 0.005;
-  bTrackStartTime = startAt - offset;
+  dk.tst     = startAt - offset;
   src.start(startAt, offset);
-  bDuration    = bBuffer.duration;
-  bIsPlaying   = true;
-  bPauseOffset = null;
-  bSource      = src;
-  src._manual  = false;
+  dk.dur     = dk.buf.duration;
+  dk.playing = true;
+  dk.po      = null;
+  dk.src     = src;
+  src._manual = false;
   if (hadSource) {
-    gainBFade.gain.setValueAtTime(0, startAt);
-    gainBFade.gain.linearRampToValueAtTime(1, startAt + 0.015);
+    dk.gFade.gain.setValueAtTime(0, startAt);
+    dk.gFade.gain.linearRampToValueAtTime(1, startAt + 0.015);
   } else {
-    gainBFade.gain.cancelScheduledValues(now);
+    dk.gFade.gain.cancelScheduledValues(now);
     if (fadeIn) {
-      gainBFade.gain.setValueAtTime(0, now);       // silence immediately
-      gainBFade.gain.setValueAtTime(0, startAt);   // hold at 0 until source starts
-      gainBFade.gain.linearRampToValueAtTime(1, startAt + 0.015);
+      dk.gFade.gain.setValueAtTime(0, now);
+      dk.gFade.gain.setValueAtTime(0, startAt);
+      dk.gFade.gain.linearRampToValueAtTime(1, startAt + 0.015);
     } else {
-      gainBFade.gain.value = 1;
+      dk.gFade.gain.value = 1;
     }
   }
-  src.onended = () => onBSourceEnded(src);
-  if (bNextBuffer) tryScheduleNext();
-  setPlayerButtons('b', 'playing');
+  src.onended = () => onSourceEnded(deck, src);
+  if (dk.nxt) tryScheduleNext(dk);
+  setPlayerButtons(deck, 'playing');
   setPlaybackState('playing');
+  if (deck === 'b') bClipCheck = 2;
   const technique = hadSource ? 'crossfade_handoff' : (fadeIn ? 'fade_in' : 'instant');
-  bClipCheck = 2; // watch first 2 meter frames (~33ms) for click at transition
-  postLog({ event: 'track_started', deck: 'b', trackIdx: trackIdxB, audioCtxNow: now, offset,
+  postLog({ event: 'track_started', deck, trackIdx: dk.tidx, audioCtxNow: now, offset,
             trigger, technique, hadSource, fadeIn, ctxState: audioCtx.state, startAt,
-            gainBFadeValue: gainBFade.gain.value });
+            gainFadeValue: dk.gFade.gain.value });
 }
 
-function pauseBSource() {
-  if (bStreamMode) {
-    if (!bIsPlaying) return;
-    bPauseOffset = activeB.currentTime;
-    bIsPlaying = false;
+function pauseSource(deck) {
+  const dk = getDeck(deck);
+  if (dk.stream) {
+    if (!dk.playing) return;
+    dk.po = dk.stEl.currentTime;
+    dk.playing = false;
     if (audioCtx) {
       const now = audioCtx.currentTime;
-      gainBStream.gain.cancelScheduledValues(now);
-      gainBStream.gain.setTargetAtTime(0, now, 0.003);
+      dk.gStream.gain.cancelScheduledValues(now);
+      dk.gStream.gain.setTargetAtTime(0, now, 0.003);
     }
-    setTimeout(() => activeB.pause(), 20);
-    setPlayerButtons('b', 'paused');
+    setTimeout(() => dk.stEl.pause(), 20);
+    setPlayerButtons(deck, 'paused');
     setPlaybackState('paused');
-    postLog({ event: 'pause_b', deck: 'b', trackIdx: trackIdxB, position: bPauseOffset, streamMode: true });
+    postLog({ event: 'pause', deck, trackIdx: dk.tidx, position: dk.po, streamMode: true });
     return;
   }
-  if (!bSource || !bIsPlaying) return;
-  postLog({ event: 'pause_b', deck: 'b', trackIdx: trackIdxB,
-            position: Math.min(audioCtx.currentTime - bTrackStartTime, bDuration),
+  if (!dk.src || !dk.playing) return;
+  postLog({ event: 'pause', deck, trackIdx: dk.tidx,
+            position: Math.min(audioCtx.currentTime - dk.tst, dk.dur),
             ctxState: audioCtx.state });
-  if (bConcatBoundaryTimer) { clearTimeout(bConcatBoundaryTimer); bConcatBoundaryTimer = null; bConcatBoundaryTime = null; }
-  const now    = audioCtx.currentTime;
-  bPauseOffset = Math.min(now - bTrackStartTime, bDuration);
-  bIsPlaying   = false;
-  const srcToStop = bSource;
-  bSource = null;
+  if (dk.cbt) { clearTimeout(dk.cbt); dk.cbt = null; dk.cbtime = null; }
+  const now = audioCtx.currentTime;
+  dk.po      = Math.min(now - dk.tst, dk.dur);
+  dk.playing = false;
+  const srcToStop = dk.src;
+  dk.src = null;
   srcToStop._manual = true;
   if (audioCtx.state === 'running') {
-    gainBFade.gain.cancelScheduledValues(now);
-    gainBFade.gain.setValueAtTime(gainBFade.gain.value, now);
-    gainBFade.gain.setTargetAtTime(0, now, 0.003);
+    dk.gFade.gain.cancelScheduledValues(now);
+    dk.gFade.gain.setValueAtTime(dk.gFade.gain.value, now);
+    dk.gFade.gain.setTargetAtTime(0, now, 0.003);
     srcToStop.stop(now + 0.015);
   } else {
     try { srcToStop.stop(); } catch(e) {}
-    gainBFade.gain.value = 0;
+    dk.gFade.gain.value = 0;
   }
-  setPlayerButtons('b', 'paused');
+  setPlayerButtons(deck, 'paused');
   setPlaybackState('paused');
 }
 
-async function preloadNextBBuffer() {
-  if (flatTracksB.length < 2) return;
-  const nextIdx = (trackIdxB + 1) % flatTracksB.length;
-  const token   = ++bNextLoadToken;
-  const { root, file } = flatTracksB[nextIdx];
-  // Check duration before downloading the next track — skip preload for very long tracks to avoid OOM.
-  // Long tracks still play directly via playTrackB (stream mode); they just don't get gapless pre-scheduling.
+async function preloadNextBuffer(deck) {
+  const dk = getDeck(deck);
+  const tracks = dk.tracks;
+  if (tracks.length < 2) return;
+  const isA     = deck === 'a';
+  // A doesn't loop — stop preloading at last track; B wraps
+  const nextIdx = isA ? dk.tidx + 1 : (dk.tidx + 1) % tracks.length;
+  if (isA && nextIdx >= tracks.length) return;
+  const token = ++dk.token;
+  const { root, file } = tracks[nextIdx];
+  // Skip preload for very long tracks (would OOM iOS during decode) — they stream instead
   const gRes = await fetch(gaplessUrl(root, file)).catch(() => null);
   const g    = gRes?.ok ? await gRes.json().catch(() => null) : null;
   if (g?.duration > 600) {
-    postLog({ event: 'preload_skip_long', deck: 'b', nextIdx, file, duration: g.duration });
+    postLog({ event: 'preload_skip_long', deck, nextIdx, file, duration: g.duration });
     return;
   }
   try {
-    const { buffer } = await fetchAndDecodeB(root, file, g); // pass pre-fetched gapless to avoid double fetch
-    if (token === bNextLoadToken) {
-      bNextBuffer = buffer;
-      postLog({ event: 'next_buffer_ready', deck: 'b', nextIdx, audioCtxNow: audioCtx?.currentTime });
-      tryScheduleNext();
+    const { buffer } = await fetchAndDecode(deck, root, file, g);
+    if (token === dk.token) {
+      dk.nxt = buffer;
+      postLog({ event: 'next_buffer_ready', deck, nextIdx, audioCtxNow: audioCtx?.currentTime });
+      tryScheduleNext(dk);
     }
-  } catch(e) { console.warn('preloadNextBBuffer:', e); }
+  } catch(e) { console.warn(`preloadNextBuffer (${deck}):`, e); }
 }
 
 // Player latch states:
@@ -670,11 +711,11 @@ levelKnobWrap.addEventListener('pointercancel', onKnobUp);
 
 
 function updateSeekVisualA(frac) {
-  grillA.style.setProperty('--sp', frac ?? (activeA.duration ? activeA.currentTime / activeA.duration : 0));
+  grillA.style.setProperty('--sp', frac ?? (aDuration ? getCurrentTime('a') / aDuration : 0));
 }
 
 function updateSeekVisualB(frac) {
-  grillB.style.setProperty('--sp', frac ?? (bDuration ? getCurrentTimeB() / bDuration : 0));
+  grillB.style.setProperty('--sp', frac ?? (bDuration ? getCurrentTime('b') / bDuration : 0));
 }
 
 function smartShorten(names) {
@@ -756,7 +797,7 @@ function updateQueueTimeA() {
   if (!flatTracksA.length) { queueTimeA.textContent = ''; return; }
   const total = calcQueueDuration(flatTracksA);
   if (!total) { queueTimeA.textContent = ''; return; }
-  const pos = calcQueuePosition(flatTracksA, trackIdxA, activeA.currentTime);
+  const pos = calcQueuePosition(flatTracksA, trackIdxA, getCurrentTime('a'));
   queueTimeA.textContent = `${formatTime(pos)} of ${formatTime(total)}`;
 }
 
@@ -764,7 +805,7 @@ function updateQueueTimeB() {
   if (!flatTracksB.length) { queueTimeB.textContent = ''; return; }
   const total = calcQueueDuration(flatTracksB);
   if (!total) { queueTimeB.textContent = ''; return; }
-  const pos = calcQueuePosition(flatTracksB, trackIdxB, getCurrentTimeB());
+  const pos = calcQueuePosition(flatTracksB, trackIdxB, getCurrentTime('b'));
   queueTimeB.textContent = `${formatTime(pos)} of ${formatTime(total)}`;
 }
 
@@ -818,7 +859,7 @@ async function addToQueueA(root, folder) {
   updateTitleA(true);
   updateTrackCountA();
   if (queuePanelMode === 'a') renderQueuePanel('a');
-  if (!activeA.src) playTrackA(0, false);
+  if (!aBuffer && !aIsPlaying && !aStreamMode) playTrackA(0, false);
   saveNow();
 }
 
@@ -828,67 +869,118 @@ function addSingleFileToQueueA(root, folder, filePath, displayName) {
   updateTitleA(true);
   updateTrackCountA();
   if (queuePanelMode === 'a') renderQueuePanel('a');
-  if (!activeA.src) playTrackA(flatTracksA.length - 1, false);
+  if (!aBuffer && !aIsPlaying && !aStreamMode) playTrackA(flatTracksA.length - 1, false);
   saveNow();
 }
 
 function clearQueueA() {
+  if (aStreamMode) { audioA.pause(); audioA.removeAttribute('src'); aStreamMode = false; }
+  if (aConcatBoundaryTimer) { clearTimeout(aConcatBoundaryTimer); aConcatBoundaryTimer = null; aConcatBoundaryTime = null; }
   queueA = []; flatTracksA = []; trackIdxA = 0;
-  activeA.pause(); activeA.src = '';
-  preloadA.removeAttribute('src');
+  if (aSource) { aSource._manual = true; try { aSource.stop(); } catch(e) {} aSource = null; }
+  aBuffer = null; aNextBuffer = null; aIsPlaying = false; aPauseOffset = null;
+  aDuration = 0; aRestorePos = 0; ++aNextLoadToken;
   setPlayerButtons('a', 'idle');
   clearAlbumArt(artA, artAPh);
   updateTitleA();
   updateTrackCountA();
   queueTimeA.textContent = '';
+  seekA.value = 0; updateSeekVisualA(0);
   if (queuePanelMode === 'a') renderQueuePanel('a');
   saveNow();
 }
 
-function playTrackA(flatIdx, autoplay = true) {
+async function playTrackA(flatIdx, autoplay = true, trigger = 'play') {
   if (flatIdx < 0 || flatIdx >= flatTracksA.length) return;
+  if (aStreamMode) { audioA.pause(); audioA.removeAttribute('src'); aStreamMode = false; }
+  if (aSource) {
+    aSource._manual = true;
+    if (audioCtx && aIsPlaying) {
+      const t = audioCtx.currentTime;
+      gainAFade.gain.cancelScheduledValues(t);
+      gainAFade.gain.setTargetAtTime(0, t, 0.003);
+      aSource.stop(t + 0.015);
+    } else { try { aSource.stop(); } catch(e) {} }
+    aSource = null;
+  }
+  if (aConcatBoundaryTimer) { clearTimeout(aConcatBoundaryTimer); aConcatBoundaryTimer = null; aConcatBoundaryTime = null; }
+  aIsPlaying = false; aPauseOffset = null; aBuffer = null; aNextBuffer = null; ++aNextLoadToken;
   trackIdxA = flatIdx;
   const { root, file } = flatTracksA[flatIdx];
-  activeA.src = audioUrl(root, file);
-  activeA.load();
-  if (autoplay) activeA.play();
-  updateTitleA(true);
-  updateTrackCountA();
+  updateTitleA(true); updateTrackCountA();
   updateAlbumArt(artA, artAPh, root, file);
   refreshQueuePanelActive('a');
   updateMediaSession();
-  preloadNextA();
+  try {
+    const gRes = await fetch(gaplessUrl(root, file)).catch(() => null);
+    const g    = gRes?.ok ? await gRes.json().catch(() => null) : null;
+    if (g?.duration > 600) {
+      aStreamMode = true; aDuration = g.duration;
+      audioA.src = audioUrl(root, file);
+      seekA.value = 0; updateSeekVisualA(0);
+      if (autoplay) {
+        initAudioContext(); await resumeWithFade();
+        const now = audioCtx.currentTime;
+        gainAStream.gain.cancelScheduledValues(now);
+        gainAStream.gain.setValueAtTime(0, now);
+        gainAStream.gain.linearRampToValueAtTime(1, now + 0.015);
+        audioA.play().catch(e => console.warn('audioA.play:', e));
+        aIsPlaying = true; aPauseOffset = null;
+        setPlayerButtons('a', 'playing'); setPlaybackState('playing');
+      }
+      preloadNextBuffer('a');
+      postLog({ event: 'stream_mode_start', deck: 'a', trackIdx: flatIdx, duration: g.duration });
+      return;
+    }
+    const { buffer } = await fetchAndDecode('a', root, file, g);
+    aBuffer = buffer; aDuration = buffer.duration;
+    seekA.value = 0; updateSeekVisualA(0);
+    if (autoplay) startSource('a', 0, true, trigger);
+    preloadNextBuffer('a');
+  } catch(e) {
+    titleA.textContent = 'Load failed';
+    postLog({ event: 'play_track_a_failed', flatIdx, error: e.message });
+    console.warn('playTrackA failed:', e);
+  }
 }
 
-function advanceA() {
+function advanceA(trigger = 'auto') {
   if (!flatTracksA.length) return;
-  if (trackIdxA < flatTracksA.length - 1) {
-    // Swap to the pre-buffered element; old active will load the next-next track
-    [activeA, preloadA] = [preloadA, activeA];
-    trackIdxA++;
-    activeA.play();
-    updateTitleA(true);
-    updateTrackCountA();
+  if (trackIdxA >= flatTracksA.length - 1) {
+    // End of A queue — stop both players per "A ends both" convention
+    aIsPlaying = false; aSource = null;
+    setPlayerButtons('a', 'idle');
+    if (bIsPlaying) pauseSource('b');
+    setPlaybackState('paused');
+    saveNow();
+    return;
+  }
+  const nextIdx = trackIdxA + 1;
+  postLog({ event: 'advance_a', fromIdx: trackIdxA, nextIdx, hasNextBuffer: !!aNextBuffer, trigger, audioCtxNow: audioCtx?.currentTime });
+  if (aNextBuffer) {
+    aBuffer = aNextBuffer; aNextBuffer = null;
+    trackIdxA = nextIdx;
+    startSource('a', 0, true, trigger);
+    updateTitleA(true); updateTrackCountA();
     const { root, file } = flatTracksA[trackIdxA];
     updateAlbumArt(artA, artAPh, root, file);
     refreshQueuePanelActive('a');
     updateMediaSession();
-    preloadNextA();
+    preloadNextBuffer('a');
     saveNow();
   } else {
-    activeA.pause(); activeB.pause();
-    setPlayerButtons('a', 'idle');
-    setPlaybackState('paused');
-    saveNow();
+    trackIdxA = nextIdx;
+    playTrackA(nextIdx, true, trigger).then(() => saveNow());
   }
 }
 
 function rewindA() {
   if (!flatTracksA.length) return;
-  if (activeA.currentTime > 5) {
-    activeA.currentTime = Math.max(0, activeA.currentTime - 30);
+  const ct = getCurrentTime('a');
+  if (ct > 5) {
+    seekTo('a', Math.max(0, ct - 30));
   } else if (trackIdxA > 0) {
-    playTrackA(trackIdxA - 1);
+    playTrackA(trackIdxA - 1, aIsPlaying || aStreamMode, 'prev');
   }
 }
 
@@ -1066,16 +1158,16 @@ async function playTrackB(flatIdx, autoplay = true, trigger = 'play') {
         setPlayerButtons('b', 'playing');
         setPlaybackState('playing');
       }
-      preloadNextBBuffer();
+      preloadNextBuffer('b');
       postLog({ event: 'stream_mode_start', deck: 'b', trackIdx: flatIdx, duration: g.duration });
       return;
     }
     // Normal path: decode to AudioBuffer for gapless support
-    const { buffer } = await fetchAndDecodeB(root, file, g);
+    const { buffer } = await fetchAndDecode('b', root, file, g);
     bBuffer = buffer; bDuration = buffer.duration;
     seekB.value = 0; updateSeekVisualB(0);
-    if (autoplay) startBSource(0, true, trigger);
-    preloadNextBBuffer();
+    if (autoplay) startSource('b', 0, true, trigger);
+    preloadNextBuffer('b');
   } catch(e) {
     titleB.textContent = 'Load failed';
     postLog({ event: 'play_track_b_failed', flatIdx, error: e.message });
@@ -1091,16 +1183,15 @@ function advanceB(trigger = 'auto') {
     bBuffer = bNextBuffer;
     bNextBuffer = null;
     trackIdxB = nextIdx;
-    startBSource(0, true, trigger);
+    startSource('b', 0, true, trigger);
     updateTitleB(true);
     updateTrackCountB();
     const { root, file } = flatTracksB[trackIdxB];
     updateAlbumArt(artB, artBPh, root, file);
     refreshQueuePanelActive('b');
-    preloadNextBBuffer();
+    preloadNextBuffer('b');
     saveNow();
   } else {
-    // next buffer not ready in time — full reload (gap acceptable)
     trackIdxB = nextIdx;
     playTrackB(nextIdx, true, trigger).then(() => saveNow());
   }
@@ -1108,17 +1199,6 @@ function advanceB(trigger = 'auto') {
 
 // ─── Pre-buffer ───────────────────────────────────────────────────────────────
 
-function preloadNextA() {
-  if (trackIdxA + 1 >= flatTracksA.length) {
-    preloadA.removeAttribute('src');
-    return;
-  }
-  const { root, file } = flatTracksA[trackIdxA + 1];
-  preloadA.src = audioUrl(root, file);
-  preloadA.load();
-}
-
-function preloadNextB() { preloadNextBBuffer(); } // kept for safety; delegates to AudioBuffer path
 
 // ─── Queue panel ──────────────────────────────────────────────────────────────
 
@@ -1173,8 +1253,15 @@ function openQueuePanel(mode) {
 }
 
 function closeQueuePanel() {
+  const mode = queuePanelMode;
   overlaySheet.classList.remove('open');
   queuePanelMode = null;
+  // Cue track 0 if the deck was cleared (player idle) but now has new content
+  if (mode === 'a' && flatTracksA.length && !aBuffer && !aIsPlaying && !aStreamMode) {
+    playTrackA(0, false);
+  } else if (mode === 'b' && flatTracksB.length && !bBuffer && !bIsPlaying && !bStreamMode) {
+    playTrackB(0, false);
+  }
 }
 
 function renderQueuePanel(mode) {
@@ -1384,111 +1471,133 @@ qpItems.addEventListener('click', () => {
 
 // ─── Player A event listeners ─────────────────────────────────────────────────
 
-[audioA, audioA2].forEach(el => {
-  el.addEventListener('play', () => {
-    if (el !== activeA) return;
-    setPlayerButtons('a', 'playing');
-    setPlaybackState('playing');
-    updateMediaSession();
-  });
-  el.addEventListener('pause', () => {
-    if (el !== activeA) return;
-    // stopFlagA redirects to 'idle' when stop was pressed while playing.
-    const state = stopFlagA ? 'idle' : 'paused';
-    stopFlagA = false;
-    setPlayerButtons('a', state);
-    setPlaybackState('paused');
-    saveNow();
-  });
-  el.addEventListener('ended', () => { if (el === activeA) advanceA(); });
-  el.addEventListener('timeupdate', () => {
-    if (el !== activeA || seekingA || !el.duration) return;
-    seekA.value = (el.currentTime / el.duration) * 100;
-    updateSeekVisualA();
-    updateQueueTimeA();
-    scheduleSave();
-  });
-  el.addEventListener('loadedmetadata', () => {
-    if (el !== activeA) return;
-    seekA.value = 0;
-    updateSeekVisualA(0);
-  });
+// Stream mode only — fires when a long track ends naturally via <audio> element
+audioA.addEventListener('ended', () => {
+  if (!aStreamMode) return;
+  aIsPlaying = false;
+  advanceA();
 });
+
+// Progress polling — AudioBufferSourceNode has no timeupdate event
+setInterval(() => {
+  if (!aIsPlaying || !aDuration || seekingA) return;
+  const ct = getCurrentTime('a');
+  seekA.value = (ct / aDuration) * 100;
+  updateSeekVisualA(ct / aDuration);
+  updateQueueTimeA();
+  scheduleSave();
+}, 250);
 
 btnAPlay.addEventListener('click', async () => {
-  if (!flatTracksA.length || !activeA.paused) return;
+  postLog({ event: 'btn_click', btn: 'a-play', aIsPlaying, aBuffer: !!aBuffer, aStreamMode, flatLen: flatTracksA.length, ctxState: audioCtx?.state });
+  if (!flatTracksA.length || aIsPlaying) return;
   initAudioContext(); await resumeWithFade();
-  activeA.play();
+  if (aStreamMode) {
+    const now = audioCtx.currentTime;
+    gainAStream.gain.cancelScheduledValues(now);
+    gainAStream.gain.setValueAtTime(0, now);
+    gainAStream.gain.linearRampToValueAtTime(1, now + 0.015);
+    audioA.play().catch(e => console.warn('audioA.play:', e));
+    aIsPlaying = true; aPauseOffset = null;
+    setPlayerButtons('a', 'playing'); setPlaybackState('playing');
+  } else if (aBuffer) {
+    startSource('a', aPauseOffset ?? 0, true, 'play');
+  } else if (flatTracksA.length) {
+    const pos = aRestorePos; aRestorePos = 0;
+    await playTrackA(trackIdxA, true, 'play');
+    if (aStreamMode && pos > 0) {
+      audioA.addEventListener('canplay', () => { audioA.currentTime = pos; }, { once: true });
+    }
+  }
 });
 btnAPause.addEventListener('click', async () => {
+  postLog({ event: 'btn_click', btn: 'a-pause', aIsPlaying, aBuffer: !!aBuffer, ctxState: audioCtx?.state });
   if (!flatTracksA.length) return;
-  if (activeA.paused) { initAudioContext(); await resumeWithFade(); activeA.play(); }
-  else activeA.pause();
+  if (aIsPlaying) {
+    pauseSource('a');
+  } else if (aBuffer || aStreamMode) {
+    initAudioContext(); await resumeWithFade();
+    if (aStreamMode) {
+      const now = audioCtx.currentTime;
+      gainAStream.gain.cancelScheduledValues(now);
+      gainAStream.gain.setValueAtTime(0, now);
+      gainAStream.gain.linearRampToValueAtTime(1, now + 0.015);
+      audioA.play().catch(e => console.warn('audioA.play:', e));
+      aIsPlaying = true; aPauseOffset = null;
+      setPlayerButtons('a', 'playing'); setPlaybackState('playing');
+    } else {
+      startSource('a', aPauseOffset ?? 0, true, 'resume');
+    }
+  }
 });
 btnAStop.addEventListener('click', () => {
-  // playing  → flag set; pause event will resolve to 'idle' not 'paused'
-  // paused   → audio already stopped; clear latch directly (no event fires)
-  // idle     → no-op
-  if (!activeA.paused) {
-    stopFlagA = true;
-    activeA.pause();
-  } else {
-    setPlayerButtons('a', 'idle');
-  }
+  postLog({ event: 'btn_click', btn: 'a-stop', aIsPlaying, ctxState: audioCtx?.state });
+  if (aIsPlaying) pauseSource('a');
+  setPlayerButtons('a', 'idle');
 });
-btnAPrev.addEventListener('click', rewindA);
-btnANext.addEventListener('click', advanceA);
+btnAPrev.addEventListener('click', () => {
+  postLog({ event: 'btn_click', btn: 'a-prev', trackIdxA, aIsPlaying, ctxState: audioCtx?.state });
+  rewindA();
+});
+btnANext.addEventListener('click', () => {
+  postLog({ event: 'btn_click', btn: 'a-next', trackIdxA, aIsPlaying, ctxState: audioCtx?.state });
+  advanceA('next');
+});
 btnARev.addEventListener('click', () => {
-  if (!flatTracksA.length) return;
-  activeA.currentTime = Math.max(0, activeA.currentTime - 30);
+  postLog({ event: 'btn_click', btn: 'a-rev', aIsPlaying, aStreamMode, ctxState: audioCtx?.state });
+  if (!aDuration) return;
+  seekTo('a', Math.max(0, getCurrentTime('a') - 30));
 });
 btnACue.addEventListener('click', () => {
-  if (!flatTracksA.length || !activeA.duration) return;
-  activeA.currentTime = Math.min(activeA.duration - 0.5, activeA.currentTime + 30);
+  postLog({ event: 'btn_click', btn: 'a-cue', aIsPlaying, aStreamMode, ctxState: audioCtx?.state });
+  if (!aDuration) return;
+  seekTo('a', Math.min(aDuration - 0.5, getCurrentTime('a') + 30));
 });
 
-function seekBTo(newPos) {
-  if (bStreamMode) {
-    if (bIsPlaying && audioCtx) {
-      // Fade out, seek, fade in — prevents click from position jump while playing
+function seekTo(deck, newPos) {
+  const dk = getDeck(deck);
+  const updateVis = (pos) => {
+    if (!dk.dur) return;
+    dk.seeker.value = (pos / dk.dur) * 100;
+    if (deck === 'a') updateSeekVisualA(pos / dk.dur); else updateSeekVisualB(pos / dk.dur);
+  };
+  if (dk.stream) {
+    if (dk.playing && audioCtx) {
       const now = audioCtx.currentTime;
-      gainBStream.gain.cancelScheduledValues(now);
-      gainBStream.gain.setTargetAtTime(0, now, 0.003);
+      dk.gStream.gain.cancelScheduledValues(now);
+      dk.gStream.gain.setTargetAtTime(0, now, 0.003);
       setTimeout(() => {
-        if (!bStreamMode || !bIsPlaying) return;
-        activeB.currentTime = newPos;
-        if (bDuration) { seekB.value = (newPos / bDuration) * 100; updateSeekVisualB(newPos / bDuration); }
+        if (!dk.stream || !dk.playing) return;
+        dk.stEl.currentTime = newPos;
+        updateVis(newPos);
         const t = audioCtx.currentTime;
-        gainBStream.gain.cancelScheduledValues(t);
-        gainBStream.gain.setValueAtTime(0, t);
-        gainBStream.gain.linearRampToValueAtTime(1, t + 0.015);
+        dk.gStream.gain.cancelScheduledValues(t);
+        dk.gStream.gain.setValueAtTime(0, t);
+        dk.gStream.gain.linearRampToValueAtTime(1, t + 0.015);
       }, 20);
     } else {
-      activeB.currentTime = newPos;
-      bPauseOffset = newPos;
-      if (bDuration) { seekB.value = (newPos / bDuration) * 100; updateSeekVisualB(newPos / bDuration); }
+      dk.stEl.currentTime = newPos; dk.po = newPos; updateVis(newPos);
     }
-    postLog({ event: 'seek_b', deck: 'b', position: newPos, wasPlaying: bIsPlaying,
-              technique: bIsPlaying ? 'stream_fade_seek' : 'stream_seek_paused' });
+    postLog({ event: 'seek', deck, position: newPos, wasPlaying: dk.playing,
+              technique: dk.playing ? 'stream_fade_seek' : 'stream_seek_paused' });
     return;
   }
-  if (bIsPlaying) {
-    startBSource(newPos, true, 'seek'); // logs track_started with technique
+  if (dk.playing) {
+    startSource(deck, newPos, true, 'seek');
   } else {
-    bPauseOffset = newPos;
-    if (bDuration) { seekB.value = (newPos / bDuration) * 100; updateSeekVisualB(newPos / bDuration); }
-    postLog({ event: 'seek_b', deck: 'b', position: newPos, wasPlaying: false, technique: 'position_update_only' });
+    dk.po = newPos; updateVis(newPos);
+    postLog({ event: 'seek', deck, position: newPos, wasPlaying: false, technique: 'position_update_only' });
   }
 }
 btnBRev.addEventListener('click', () => {
   postLog({ event: 'btn_click', btn: 'b-rev', bIsPlaying, bStreamMode, ctxState: audioCtx?.state });
   if (!bDuration) return;
-  seekBTo(Math.max(0, getCurrentTimeB() - 30));
+  seekTo('b', Math.max(0, getCurrentTime('b') - 30));
 });
 btnBCue.addEventListener('click', () => {
   postLog({ event: 'btn_click', btn: 'b-cue', bIsPlaying, bStreamMode, ctxState: audioCtx?.state });
   if (!bDuration) return;
-  seekBTo(Math.min(bDuration - 0.5, getCurrentTimeB() + 30));
+  seekTo('b', Math.min(bDuration - 0.5, getCurrentTime('b') + 30));
 });
 
 // Small knob rotation — SVG transform attribute (rotate(angle, cx, cy)) instead of CSS transforms.
@@ -1551,10 +1660,13 @@ seekA.addEventListener('input', () => {
   seekingA = true;
   const frac = seekA.value / 100;
   updateSeekVisualA(frac);
+  if (aDuration) aPauseOffset = frac * aDuration;
 });
 seekA.addEventListener('change', () => {
-  activeA.currentTime = (seekA.value / 100) * (activeA.duration || 0);
   seekingA = false;
+  const pos = (seekA.value / 100) * (aDuration || 0);
+  postLog({ event: 'btn_click', btn: 'a-seek', position: pos, aIsPlaying, ctxState: audioCtx?.state });
+  seekTo('a', pos);
   saveNow();
 });
 
@@ -1570,7 +1682,7 @@ audioB.addEventListener('ended', () => {
 // Progress polling — AudioBufferSourceNode has no timeupdate event
 setInterval(() => {
   if (!bIsPlaying || !bDuration || seekingB) return;
-  const ct = getCurrentTimeB();
+  const ct = getCurrentTime('b');
   seekB.value = (ct / bDuration) * 100;
   updateSeekVisualB(ct / bDuration);
   updateQueueTimeB();
@@ -1591,9 +1703,8 @@ btnBPlay.addEventListener('click', async () => {
     bIsPlaying = true; bPauseOffset = null;
     setPlayerButtons('b', 'playing'); setPlaybackState('playing');
   } else if (bBuffer) {
-    startBSource(bPauseOffset ?? 0, true, 'play');
+    startSource('b', bPauseOffset ?? 0, true, 'play');
   } else if (flatTracksB.length) {
-    // No buffer yet (fresh restore) — playTrackB handles long-track detection
     const pos = bRestorePos; bRestorePos = 0;
     await playTrackB(trackIdxB, true, 'play');
     // For stream mode, restore position after element loads
@@ -1606,15 +1717,15 @@ btnBPause.addEventListener('click', async () => {
   postLog({ event: 'btn_click', btn: 'b-pause', bIsPlaying, bBuffer: !!bBuffer, ctxState: audioCtx?.state });
   if (!flatTracksB.length) return;
   if (bIsPlaying) {
-    pauseBSource();
+    pauseSource('b');
   } else if (bBuffer) {
     initAudioContext(); await resumeWithFade();
-    startBSource(bPauseOffset ?? 0, true, 'resume');
+    startSource('b', bPauseOffset ?? 0, true, 'resume');
   }
 });
 btnBStop.addEventListener('click', () => {
   postLog({ event: 'btn_click', btn: 'b-stop', bIsPlaying, ctxState: audioCtx?.state });
-  if (bIsPlaying) pauseBSource();
+  if (bIsPlaying) pauseSource('b');
   setPlayerButtons('b', 'idle');
 });
 btnBPrev.addEventListener('click', () => {
@@ -1636,7 +1747,7 @@ seekB.addEventListener('change', () => {
   seekingB = false;
   const pos = (seekB.value / 100) * (bDuration || 0);
   postLog({ event: 'btn_click', btn: 'b-seek', position: pos, bIsPlaying, ctxState: audioCtx?.state });
-  seekBTo(pos);
+  seekTo('b', pos);
   saveNow();
 });
 
@@ -1644,11 +1755,23 @@ seekB.addEventListener('change', () => {
 
 document.addEventListener('visibilitychange', async () => {
   postLog({ event: 'visibility_change', visibilityState: document.visibilityState,
-            resumeA, resumeB, bBuffer: !!bBuffer, bPauseOffset, ctxState: audioCtx?.state });
+            resumeA, resumeB, aBuffer: !!aBuffer, bBuffer: !!bBuffer, aPauseOffset, bPauseOffset, ctxState: audioCtx?.state });
   if (document.visibilityState === 'visible' && audioCtx) {
     await resumeWithFade();
     setTimeout(() => {
-      if (resumeA) activeA.play(); else activeA.pause();
+      if (resumeA) {
+        if (aStreamMode) {
+          const now = audioCtx.currentTime;
+          gainAStream.gain.cancelScheduledValues(now);
+          gainAStream.gain.setValueAtTime(0, now);
+          gainAStream.gain.linearRampToValueAtTime(1, now + 0.015);
+          audioA.play().catch(e => console.warn('audioA.play:', e));
+          aIsPlaying = true; aPauseOffset = null;
+          setPlayerButtons('a', 'playing');
+        } else if (aBuffer) {
+          startSource('a', aPauseOffset ?? 0, true, 'visibility');
+        }
+      }
       if (resumeB) {
         if (bStreamMode) {
           const now = audioCtx.currentTime;
@@ -1659,7 +1782,7 @@ document.addEventListener('visibilitychange', async () => {
           bIsPlaying = true; bPauseOffset = null;
           setPlayerButtons('b', 'playing');
         } else if (bBuffer) {
-          startBSource(bPauseOffset ?? 0, true, 'visibility');
+          startSource('b', bPauseOffset ?? 0, true, 'visibility');
         }
       }
       resumeA = false; resumeB = false;
@@ -1769,9 +1892,21 @@ function updateMediaSession() {
   navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album: 'Dual Source Audio' });
 
   navigator.mediaSession.setActionHandler('play', async () => {
-    postLog({ event: 'mediasession_play', resumeA, resumeB, bBuffer: !!bBuffer, bPauseOffset, bIsPlaying, ctxState: audioCtx?.state });
+    postLog({ event: 'mediasession_play', resumeA, resumeB, aBuffer: !!aBuffer, bBuffer: !!bBuffer, aPauseOffset, bPauseOffset, ctxState: audioCtx?.state });
     await resumeWithFade();
-    if (resumeA) activeA.play();
+    if (resumeA) {
+      if (aStreamMode) {
+        const now = audioCtx.currentTime;
+        gainAStream.gain.cancelScheduledValues(now);
+        gainAStream.gain.setValueAtTime(0, now);
+        gainAStream.gain.linearRampToValueAtTime(1, now + 0.015);
+        audioA.play().catch(e => console.warn('audioA.play:', e));
+        aIsPlaying = true; aPauseOffset = null;
+        setPlayerButtons('a', 'playing');
+      } else if (aBuffer) {
+        startSource('a', aPauseOffset ?? 0, true, 'mediasession');
+      }
+    }
     if (resumeB) {
       if (bStreamMode) {
         const now = audioCtx.currentTime;
@@ -1782,17 +1917,21 @@ function updateMediaSession() {
         bIsPlaying = true; bPauseOffset = null;
         setPlayerButtons('b', 'playing');
       } else if (bBuffer) {
-        startBSource(bPauseOffset ?? 0, true, 'mediasession');
+        startSource('b', bPauseOffset ?? 0, true, 'mediasession');
       }
     }
-    if (!resumeA && !resumeB && flatTracksA.length) activeA.play();
+    if (!resumeA && !resumeB && flatTracksA.length) {
+      // Lock screen play with no paused state — start A
+      if (aBuffer) startSource('a', aPauseOffset ?? 0, true, 'mediasession');
+      else playTrackA(trackIdxA, true, 'mediasession');
+    }
     resumeA = false; resumeB = false;
     setPlaybackState('playing');
   });
   navigator.mediaSession.setActionHandler('pause', () => {
-    postLog({ event: 'mediasession_pause', bIsPlaying, ctxState: audioCtx?.state });
-    activeA.pause();
-    if (bIsPlaying) pauseBSource();
+    postLog({ event: 'mediasession_pause', aIsPlaying, bIsPlaying, ctxState: audioCtx?.state });
+    if (aIsPlaying) pauseSource('a');
+    if (bIsPlaying) pauseSource('b');
     resumeA = false; resumeB = false;
     setPlaybackState('paused');
   });
@@ -1823,12 +1962,12 @@ function saveNow() {
     playerA: {
       queue:      queueA.map(q => ({ root: q.root, folder: q.folder })),
       trackIndex: trackIdxA,
-      position:   activeA.currentTime || 0,
+      position:   getCurrentTime('a'),
     },
     playerB: {
       queue:      queueB.map(q => ({ root: q.root, folder: q.folder })),
       trackIndex: trackIdxB,
-      position:   getCurrentTimeB(),
+      position:   getCurrentTime('b'),
     },
   };
   fetch('/state', {
@@ -1860,16 +1999,13 @@ async function restoreState() {
       if (queueA.length) {
         buildFlatTracksA();
         trackIdxA = Math.min(s.playerA.trackIndex || 0, flatTracksA.length - 1);
+        aRestorePos = s.playerA.position || 0;
         updateTitleA(true);
         updateTrackCountA();
         const { root, file } = flatTracksA[trackIdxA];
-        activeA.src = audioUrl(root, file);
-        activeA.load();
         updateAlbumArt(artA, artAPh, root, file);
-        const pos = s.playerA.position || 0;
-        if (pos > 0) activeA.addEventListener('loadedmetadata', () => { activeA.currentTime = pos; }, { once: true });
         flatTracksA.forEach(t => prefetchMetadata(t.root, t.file).then(() => updateQueueTimeA()));
-        preloadNextA();
+        // Buffer decoded lazily on first play (AudioContext may not exist yet at restore time)
       }
     }
 

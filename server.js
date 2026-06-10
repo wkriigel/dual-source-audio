@@ -15,8 +15,15 @@ function writeLog(data) {
   fs.appendFileSync(LOG_FILE, JSON.stringify({ ts: new Date().toISOString(), ...data }) + '\n');
 }
 
-const AUDIO_EXTENSIONS = new Set(['.mp3', '.m4a', '.m4b']);
-const CONTENT_TYPES = { '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.m4b': 'audio/mp4' };
+const AUDIO_EXTENSIONS = new Set(['.mp3', '.m4a', '.m4b', '.aac', '.wav', '.flac']);
+const CONTENT_TYPES = {
+  '.mp3':  'audio/mpeg',
+  '.m4a':  'audio/mp4',
+  '.m4b':  'audio/mp4',
+  '.aac':  'audio/aac',
+  '.wav':  'audio/wav',
+  '.flac': 'audio/flac',
+};
 
 // Load roots config
 const roots = JSON.parse(fs.readFileSync(path.join(__dirname, 'roots.json'), 'utf8'));
