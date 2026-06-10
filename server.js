@@ -12,6 +12,12 @@ const logsDir  = path.join(__dirname, 'logs');
 if (!fs.existsSync(logsDir)) fs.mkdirSync(logsDir);
 
 function writeLog(data) {
+  try {
+    if (fs.statSync(LOG_FILE).size > 5 * 1024 * 1024) {
+      fs.rmSync(LOG_FILE + '.1', { force: true });
+      fs.renameSync(LOG_FILE, LOG_FILE + '.1');
+    }
+  } catch {}
   fs.appendFileSync(LOG_FILE, JSON.stringify({ ts: new Date().toISOString(), ...data }) + '\n');
 }
 
@@ -178,6 +184,7 @@ app.get('/metadata', async (req, res) => {
       duration: meta.format.duration     || null,
     };
     metaCache.set(resolved, result);
+    scheduleCacheSave();
     res.json(result);
   } catch {
     res.json({});
@@ -232,6 +239,29 @@ app.get('/albumart', async (req, res) => {
 // Gapless playback metadata
 const gaplessCache = new Map();
 
+// Persist the JSON-serializable caches across restarts (art stays in memory —
+// binary, and clients cache it via Cache-Control anyway)
+const CACHE_FILE = path.join(__dirname, 'cache.json');
+let cacheSaveTimer = null;
+
+function scheduleCacheSave() {
+  if (cacheSaveTimer) return;
+  cacheSaveTimer = setTimeout(() => {
+    cacheSaveTimer = null;
+    const payload = {
+      meta:    Object.fromEntries(metaCache),
+      gapless: Object.fromEntries(gaplessCache),
+    };
+    fs.writeFile(CACHE_FILE, JSON.stringify(payload), () => {});
+  }, 2000);
+}
+
+try {
+  const saved = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
+  for (const [k, v] of Object.entries(saved.meta    || {})) metaCache.set(k, v);
+  for (const [k, v] of Object.entries(saved.gapless || {})) gaplessCache.set(k, v);
+} catch {}
+
 app.get('/gapless', async (req, res) => {
   const resolved = resolveAudioPath(req.query.root, req.query.path);
   if (!resolved) return res.status(400).json({ error: 'Invalid root or path' });
@@ -277,6 +307,7 @@ app.get('/gapless', async (req, res) => {
       : { source: null, duration };
 
     gaplessCache.set(resolved, result);
+    scheduleCacheSave();
     writeLog({
       event: 'gapless_query', file: req.query.path, ...result,
       // raw diagnostics — remove once metadata path is confirmed working
