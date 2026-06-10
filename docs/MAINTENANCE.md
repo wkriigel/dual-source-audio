@@ -67,7 +67,7 @@ audio/
     01 - Track.mp3
 ```
 
-Each subfolder becomes a browsable item in the app. Files within a folder are sorted alphabetically — prefix track numbers to ensure correct order. Supported formats: `.mp3`, `.m4a`, `.m4b`.
+Each subfolder becomes a browsable item in the app. Files within a folder are sorted alphabetically — prefix track numbers to ensure correct order. Supported formats: `.mp3`, `.m4a`, `.m4b`, `.aac`, `.wav`, `.flac`.
 
 Point `roots.json` at this directory (or any number of directories) — see below.
 
@@ -103,11 +103,14 @@ The app reads from `roots.json`. Currently:
 
 ## File Formats
 
-Supported: `.mp3`, `.m4a`, `.m4b`
+Supported: `.mp3`, `.m4a`, `.m4b`, `.aac`, `.wav`, `.flac`
 
-iOS Safari handles all three natively. Files are served with correct MIME types:
+iOS Safari handles all of these natively. Files are served with correct MIME types:
 - `.mp3` → `audio/mpeg`
 - `.m4a`, `.m4b` → `audio/mp4`
+- `.aac` → `audio/aac`
+- `.wav` → `audio/wav`
+- `.flac` → `audio/flac`
 
 No transcoding is done server-side. Files must be in a format iOS can play.
 
@@ -159,36 +162,36 @@ Tailscale must be running on both devices. Check the system tray icon on Windows
 ## Project File Structure
 
 ```
-dual-source-audio/
+audioshelf/
   server.js              Express server — all API endpoints
   roots.json             Audio library roots config
   .env                   PORT=8080
   state.json             Auto-written player state (do not edit while app is open)
   package.json           Node dependencies (express, dotenv, music-metadata)
   node_modules/          Installed packages (do not sync or commit)
+  CLAUDE.md              Entry point for Claude sessions
   public/
     index.html           App shell + SVG knob definitions
     app.js               All frontend logic (vanilla JS)
     style.css            All styles
     manifest.json        PWA manifest (Add to Home Screen config)
-  audio/                 Audio library (browsed via roots.json)
+  audio/                 Audio library (browsed via roots.json, gitignored)
+  logs/                  Runtime diagnostic logs (gapless-debug.jsonl, gitignored)
   assets/
     technics.jpg         Design reference — Technics M202 cassette deck
     figma.png            Figma design screenshot
     dcd-v1.png … v6.jpg  Design iteration screenshots
   docs/
-    HANDOFF.md           Project history and architecture summary
-    NEXT.md              Improvement backlog
-    PLAN.md              Original architecture decisions
-    RUNG_1_TEST.md       iOS dual audio test notes
-    RUNG_2_TAILSCALE.md  Tailscale setup notes
-    RUNG_3_SERVER.md     Server implementation notes
-    RUNG_4_APP.md        Full app spec (reflects what was built)
-    AGENT_PROMPT.md      Brief for a fresh Claude session
-    MIX_ENGINE_REDESIGN_PLAN.md  Mix engine design history
-    OVERLAY_STYLEGUIDE.md        Overlay design pass notes
-  DESIGN_GUIDELINES.md   Living UI design reference (keep current)
-  MAINTENANCE.md         This file
+    CLAUDE_CONTEXT.md      Architecture, iOS constraints, patterns, open items
+    VISION.md              Purpose, aesthetic direction, priority framework
+    UX_NOTES.md            Current friction and feature ideas
+    PLAYER_CONVENTIONS.md  Transport control semantics
+    GAPLESS_PLAYBACK.md    Gapless engine reference
+    DESIGN_GUIDELINES.md   Living UI design reference (keep current)
+    MAINTENANCE.md         This file
+    HISTORY.md             How the app evolved and why
+    DOC_GUIDE.md           Doc maintenance protocol
+    archive/               Historical documents (date-suffixed)
 ```
 
 ---
@@ -203,6 +206,8 @@ dual-source-audio/
 | `GET /audio?root=X&path=Y` | Stream audio file (range request supported) |
 | `GET /metadata?root=X&path=Y` | ID3/MP4 tags: title, artist, album, trackNo, duration. Cached in memory. |
 | `GET /albumart?root=X&path=Y` | Embedded cover art → falls back to cover.jpg/folder.jpg. Cached in memory. |
+| `GET /gapless?root=X&path=Y` | Encoder delay/padding, total samples, duration — used for gapless trimming and the >10 min stream-mode check |
+| `POST /log` | Append client diagnostic event to `logs/gapless-debug.jsonl` |
 | `GET /state` | Current player state |
 | `POST /state` | Save player state |
 | `GET /` | Serve index.html |
@@ -220,4 +225,4 @@ All paths are relative to the named root's absolute path on disk. The client nev
 
 **Dependencies:** `express`, `dotenv`, `music-metadata@7` (last CommonJS version — do not upgrade to v8+, it switched to ESM and will break the server).
 
-When handing off to a new Claude session, paste `docs/AGENT_PROMPT.md` and point Claude at this directory. Claude should read `docs/RUNG_4_APP.md` and `DESIGN_GUIDELINES.md` before writing any code.
+New Claude sessions bootstrap automatically from `CLAUDE.md` in the project root, which points to the docs reading order (`docs/CLAUDE_CONTEXT.md` first).

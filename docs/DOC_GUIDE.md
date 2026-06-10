@@ -4,9 +4,15 @@ How this project's docs work, what each file is for, when to update them, and wh
 
 ---
 
-## The Three Active Docs
+## The Active Docs
 
 These are living references. Keep them current. A future Claude session reads these first.
+
+Beyond the three below, four more living docs exist and follow the same keep-current rule:
+- **`docs/VISION.md`** — purpose, aesthetic direction, priority framework. Update only when goals or priorities genuinely shift.
+- **`docs/UX_NOTES.md`** — friction observations and feature ideas, primarily user-written. Mark items ✅ done when shipped; don't curate the user's notes.
+- **`docs/PLAYER_CONVENTIONS.md`** — transport control semantics. Update when a control's behavior is added or changed.
+- **`docs/GAPLESS_PLAYBACK.md`** — gapless engine reference. Update when the engine architecture or its invariants change.
 
 ### `docs/CLAUDE_CONTEXT.md`
 **What it is:** The primary Claude-powering doc. Everything a new session needs to understand the app, its constraints, its patterns, and its open items.
@@ -101,7 +107,7 @@ Two complementary slash commands handle doc maintenance:
 ## What Does NOT Need Documenting
 
 - Code patterns and conventions already visible in the codebase
-- Git history (use `git log` when needed — the project doesn't have version control yet, but will)
+- Git history (use `git log` when needed)
 - Debugging sessions that didn't produce lasting decisions
 - Ephemeral task details (in-progress work, current session state)
 - Implementation details that belong in code comments rather than docs

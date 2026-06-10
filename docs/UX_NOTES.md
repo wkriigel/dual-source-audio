@@ -6,19 +6,7 @@
 
 ### Queue / Browser Flow
 
-**The flow as it exists:**
-Browse button → queue panel (shows current queue or empty state) → Clear if needed → Select/message to open browser → browse directory tree → find folder → Add → items loaded → Back → see filled queue → Done → back to player.
-
-**What's awkward:**
-The bottom action buttons change as you move through the flow, and new buttons appear right where your thumb just was from the previous tap. The sequence of taps creates a momentum where you're reaching the same area repeatedly but the button there keeps changing. This is a finger-trap.
-
-**The deeper problem:**
-The flow opens a fullscreen overlay (queue panel), then from inside that overlay opens another fullscreen overlay (browser). Two stacked modals. On mobile this creates a floating, untethered feeling — you lose your sense of where you are in relation to the player. The user instinct: it should feel like you're still in the player, or like you've scrolled somewhere rather than floated to a new place.
-
-**Direction for improvement:**
-- Directional transitions rather than fade/snap — scrolling down to reveal the queue, scrolling sideways to enter the browser. Animation direction should communicate spatial relationship.
-- Consider whether the queue panel and browser can feel like layers of the same surface rather than two separate modals.
-- Quick transitions are right (not slow cinematic). The issue is snap/jar, not speed.
+✅ **Resolved 2026-05-25** — the two-stacked-modal flow was replaced by the dual-panel sheet (queue and browser side by side with focus switching, directional slide-in animations, shared footer). See `DESIGN_GUIDELINES.md` → Overlay Screens and `HISTORY.md` → Phase 6. Remaining polish items are tracked below under Overlay Visual Polish.
 
 ---
 
@@ -86,16 +74,12 @@ Potential future: external metadata and album art lookup (MusicBrainz or similar
 ---
 
 ### Overlay Transitions
-*Priority: Medium. Affects polish significantly.*
-
-The current open/close is instantaneous and jarring. Needs directional animation that communicates spatial relationship between player → queue → browser. See friction notes above for direction.
+✅ **Done** — directional slide animations shipped with the dual-panel sheet. See `DESIGN_GUIDELINES.md` → Sheet animation.
 
 ---
 
 ### Auto-Scrolling Track Title
-*Priority: Low–Medium.*
-
-Track title text in the `.track-strip` bar is truncated with ellipsis when it overflows. Long audiobook chapter titles get cut off. Should scroll (marquee-style) when the text is wider than the container — pause briefly at start, scroll, pause at end, repeat. Only scroll when actively playing.
+✅ **Done** — implemented as a seamless ticker with play-once and tap-to-loop. See `DESIGN_GUIDELINES.md` → Track Strip / Marquee.
 
 ---
 

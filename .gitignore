@@ -7,6 +7,9 @@ audio/
 # Runtime state — auto-written by server, changes constantly
 state.json
 
+# Runtime diagnostic logs — auto-written by /log endpoint
+logs/
+
 # Local config — contains machine-specific paths
 .env
 roots.json

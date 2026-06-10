@@ -35,17 +35,23 @@ Runs as a Node.js server on a Windows 11 home machine. Accessed exclusively from
 
 ```
 public/index.html    App shell + all SVG definitions for knobs
-public/app.js        All client logic (~1000 lines, vanilla JS)
+public/app.js        All client logic (~1850 lines, vanilla JS)
 public/style.css     All styles — CSS custom properties, no preprocessor
 public/manifest.json PWA manifest
 
 server.js            All server logic — endpoints, caching, path safety
 roots.json           Audio library config — edit to add drives/folders
 state.json           Auto-written player state — do not edit while running
+logs/                Runtime diagnostic logs (gapless-debug.jsonl) — gitignored
 
+docs/VISION.md              Purpose, aesthetic direction, priority framework
+docs/UX_NOTES.md            Current friction and feature ideas
+docs/PLAYER_CONVENTIONS.md  Transport control semantics — READ before changing controls
+docs/GAPLESS_PLAYBACK.md    Gapless engine reference — READ before touching deck audio code
 docs/DESIGN_GUIDELINES.md   UI design reference — READ before any visual change
 docs/MAINTENANCE.md         How to run, configure, add audio roots
 docs/HISTORY.md             How the app evolved and why things are the way they are
+docs/DOC_GUIDE.md           How the docs themselves are maintained
 docs/archive/               Historical documents — reference if you need context on old decisions
 assets/technics.jpg         Physical reference — Technics M202 cassette deck
 ```
@@ -66,25 +72,28 @@ All endpoints documented in `MAINTENANCE.md`. Key points:
 
 Single-page app. Single `AudioContext` with an equal-power crossfader (`gainNodeA` / `gainNodeB`).
 
-**Player A (Deck 1):** `<audio>` element (`activeA`) → `MediaElementSource` → `gainNodeA` → `analyserA` → `destination`. Standard HTML audio, handles long-form streaming natively.
+**Both decks run the same engine.** Each deck plays via `AudioBufferSourceNode` (`aSource` / `bSource`) → `gainAFade`/`gainBFade` → `gainNodeA`/`gainNodeB` → `analyserA`/`analyserB` → `destination`. This is required for gapless playback and declicking via gain automation. Tracks longer than 10 minutes (which would OOM on iOS during decode) fall back to stream mode: the deck's `<audio>` element (`audioA` / `activeB`) routed through `gainAStream`/`gainBStream`.
 
-**Player B (Deck 2):** `AudioBufferSourceNode` (`bSource`) → `gainBFade` → `gainNodeB` → `analyserB` → `destination`. Fully Web Audio API — no `<audio>` element. This is required for gapless playback and declicking via gain automation.
+All engine functions are shared and take a deck id (`'a'` | `'b'`): `startSource`, `pauseSource`, `fetchAndDecode`, `preloadNextBuffer`, `tryScheduleNext`, `onConcatBoundary`, `seekTo`, `getCurrentTime`. `getDeck(deck)` returns an accessor object over the deck-specific state variables so shared code doesn't branch at every reference.
 
-**CRITICAL:** Because Player B uses `AudioBufferSourceNode`, not an `<audio>` element, all Player B lifecycle ops must go through `startBSource()` / `pauseBSource()`. Never call `activeB.play()` / `activeB.pause()` for Player B — `activeB` is an HTML audio element that has no relationship to what Player B is actually playing. This mistake breaks lock screen resume (and any other code path that routes through `activeB`).
+**CRITICAL:** Because the decks play via `AudioBufferSourceNode`, not `<audio>` elements (except in stream mode), all lifecycle ops must go through `startSource(deck)` / `pauseSource(deck)`. Never call `audioA.play()` / `activeB.play()` etc. directly — outside stream mode the `<audio>` elements have no relationship to what the deck is actually playing. This mistake breaks lock screen resume (and any other path that touches the elements directly).
 
-**Player B state variables:**
+**Per-deck state variables** (shown for A; B mirrors with `b` prefix):
 ```
-bSource         — live AudioBufferSourceNode (null when paused/stopped)
-bNextSource     — pre-scheduled next-track node (null if not yet scheduled)
-bBuffer         — decoded AudioBuffer for current track
-bNextBuffer     — decoded AudioBuffer for next track (preloaded)
-bTrackStartTime — audioCtx.currentTime when current track started (at offset=0)
-bPauseOffset    — seconds into track when paused (null if playing)
-bDuration       — duration of current buffer
-bIsPlaying      — JS-level playing flag (mirrors bSource != null while playing)
-bNextLoadToken  — incremented on each preload request to cancel stale results
-bRestorePos     — position to restore on first play after a cold page load
-gainBFade       — GainNode between bSource outputs and gainNodeB; used for declicking
+aSource              — live AudioBufferSourceNode (null when paused/stopped)
+aBuffer              — decoded AudioBuffer for current track
+aNextBuffer          — decoded AudioBuffer for next track (preloaded)
+aConcatBoundaryTimer — setTimeout handle for concat-buffer track handoff
+aConcatBoundaryTime  — audioCtx time when next track's content begins
+aTrackStartTime      — audioCtx.currentTime when current track started (at offset=0)
+aPauseOffset         — seconds into track when paused (null if playing)
+aDuration            — duration of current buffer
+aIsPlaying           — JS-level playing flag
+aNextLoadToken       — incremented on each preload request to cancel stale results
+aRestorePos          — position to restore on first play after a cold page load
+aStreamMode          — true when playing via <audio> element (tracks >10 min)
+gainAFade            — GainNode between source and gainNodeA; used for declicking
+gainAStream          — equivalent declicking GainNode for stream mode
 ```
 
 **Queue model** (both players symmetric):
@@ -120,58 +129,42 @@ SVG elements with `mix-blend-mode` inside `<button>` elements have GPU compositi
 **Same-origin audio only:**
 `createMediaElementSource` with cross-origin audio is completely silent — no error, no console warning. Audio must be served from the same origin as the page.
 
-**Player B lock screen resume:**
-The `navigator.mediaSession` 'play' and 'pause' handlers must explicitly handle Player B via `startBSource()` / `pauseBSource()`. The handlers used to call `activeB.play()` which silently failed — `activeB` is an HTMLAudioElement with no connection to what Player B is actually playing via Web Audio. Pattern to follow:
+**Lock screen resume routes through the engine:**
+The `navigator.mediaSession` 'play' and 'pause' handlers must route through `startSource(deck)` / `pauseSource(deck)` (with a stream-mode branch for long tracks). The handlers once called `activeB.play()` directly, which silently failed — the `<audio>` element had no connection to what the deck was actually playing via Web Audio. Pattern to follow:
 ```js
 // 'play' handler
-if (resumeB && bBuffer) startBSource(bPauseOffset ?? 0, true);
+if (resumeB && bBuffer) startSource('b', bPauseOffset ?? 0, true);
 resumeA = false; resumeB = false; // clear flags so visibilitychange doesn't double-resume
 
 // 'pause' handler
-if (bIsPlaying) pauseBSource();
+if (bIsPlaying) pauseSource('b');
 ```
-The `visibilitychange` handler correctly calls `startBSource` already — the bug was only in the media session handler.
 
-**Player B memory limit (10 min) — preload only:**
-`decodeAudioData` on a 2-hour file OOMs on iOS. `preloadNextBBuffer` checks duration via `/gapless` before downloading the audio file — if the NEXT track is >600s, preload is silently skipped (logs `preload_skip_long`). The transition to that track will have a brief gap, which is acceptable. Directly playing a long track (as the current track) is always attempted — `playTrackB` tries and shows `"Load failed"` if decode fails. Long tracks are better suited to Player A (streaming `<audio>` element), but Player B will attempt them.
+**Memory limit (10 min) — stream mode fallback:**
+`decodeAudioData` on a 2-hour file OOMs on iOS. Both decks handle this the same way: tracks >600s (duration checked via `/gapless` before download) play in stream mode via the deck's `<audio>` element instead of being decoded (logs `stream_mode_start`). For preloading, a >600s NEXT track is silently skipped (logs `preload_skip_long`) — the transition to/from a stream-mode track has a brief gap, which is acceptable. See `GAPLESS_PLAYBACK.md` → Stream Mode.
 
 ---
 
-## Player B Audio Patterns — Follow These
+## Deck Audio Patterns — Follow These
 
-**Declicking principle:** `AudioBufferSourceNode` cannot fade — it starts at full amplitude. All audible transitions (play, pause, seek, skip, lock resume) must go through `gainBFade`. Never start or stop a source without coordinating the gain.
+Full gapless architecture lives in `GAPLESS_PLAYBACK.md` — read it before touching deck audio code. The essentials:
 
-**`gainBFade` gain state machine:**
-- Playing: `gainBFade.gain = 1`
+**Declicking principle:** `AudioBufferSourceNode` cannot fade — it starts at full amplitude. All audible transitions (play, pause, seek, skip, lock resume) must go through the deck's `gainAFade`/`gainBFade` (or `gainAStream`/`gainBStream` in stream mode). Never start or stop a source without coordinating the gain.
+
+**Fade gain state machine:**
+- Playing: `gain = 1`
 - Fading out (before stop): `setTargetAtTime(0, t, 0.003)` (exponential, 3ms τ). Stop source at `t + 0.015` (5 τ ≈ silence).
 - New source starts after live source: `startAt = now + 0.015`. `setValueAtTime(0, startAt)` + `linearRampToValueAtTime(1, startAt + 0.015)`.
 - New source with no live source (fresh play/resume): `setValueAtTime(0, now)` + `linearRampToValueAtTime(1, now + 0.015)`.
-- Pre-scheduled gapless crossfade: schedule `1→0` over 15ms ending at `endTime`, then `0→1` over 15ms starting at `endTime`. Masks waveform discontinuity at CBR MP3 track boundaries.
 
-**Gapless flow:**
-1. `startBSource` → `preloadNextBBuffer` (async, fetches+decodes next track)
-2. `preloadNextBBuffer` → `tryScheduleNext` when buffer ready
-3. `tryScheduleNext` schedules crossfade gain on `gainBFade` + `bNextSource.start(endTime)`
-4. `onBSourceEnded` fires → if `bNextSource` exists: swap state vars without touching gain (`gapless_swap`); else `advanceB()`
+**Gapless flow (overlap-add concat buffer):**
+1. `startSource(deck)` → `preloadNextBuffer(deck)` (async, fetches+decodes next track)
+2. ~0.5s before track end, `tryScheduleNext(dk)` builds a single concat `AudioBuffer` of both tracks with a 64-sample equal-power blend at the boundary, and hands playback off to it
+3. A timer fires `onConcatBoundary` near the boundary — swaps track state vars and UI while audio plays continuously through the join
 
-**Key invariant:** `cancelScheduledValues(t)` in `startBSource` cancels the pre-scheduled crossfade when the user manually navigates. This is correct — the crossfade is only valid for the pre-scheduled source, which is canceled too.
+**Key invariants:** `cancelScheduledValues(t)` in `startSource` cancels pending gain schedules on manual navigation. The concat boundary timer must be cleared whenever the deck's source is replaced. `AudioBufferSourceNode` is one-shot — every seek/resume creates a new node.
 
-**`AudioBufferSourceNode` one-shot:** Once started, cannot be paused or restarted. For seek/pause: stop the old node (via gain fade + `stop(t+0.015)`), create a new node. Every seek creates a new source.
-
-**Logging for debugging:** Player B has detailed client-side logging via `postLog()` → POST `/log` → `logs/gapless-debug.jsonl`. Events to look for when debugging:
-
-| Event | Meaning |
-|---|---|
-| `btn_click` | Button fired — check `ctxState`, `bIsPlaying`, `bBuffer` |
-| `track_started` | `startBSource` completed — check `hadSource`, `startAt`, `ctxState` |
-| `pause_b` | `pauseBSource` called — check `position`, `ctxState` |
-| `ctx_state_change` | AudioContext interrupted/suspended (lock screen) |
-| `visibility_change` | Screen lock/unlock — check `resumeB`, `bBuffer`, `bPauseOffset` |
-| `mediasession_play` | Lock screen play pressed — check `resumeB`, `bBuffer` |
-| `next_scheduled` | Pre-scheduled source created for gapless |
-| `gapless_swap` | Natural track transition completed gaplessly |
-| `ended_fired` | Source ended — `delta` is how late vs expected (should be <5ms) |
-| `preload_skip_long` | Next track >10 min, preload silently skipped |
+**Logging for debugging:** both decks log via `postLog()` → POST `/log` → `logs/gapless-debug.jsonl`. Full event table in `GAPLESS_PLAYBACK.md`. Do not thin this logging out — it is the primary debug tool for on-device failures.
 
 ---
 
@@ -219,19 +212,18 @@ The `visibilitychange` handler correctly calls `startBSource` already — the bu
 
 ---
 
-## Open Items (as of 2026-05-24)
+## Open Items (as of 2026-06-10)
 
 For full context on each item, see `UX_NOTES.md`. For priority framework, see `VISION.md`.
 
-**The first two items below are v2 prerequisites — do these before any feature work.**
+Done and removed from this list: git setup, device debug workflow (see Testing Workflow above), overlay transitions (dual-panel sheet with directional slide animations), track title marquee, gapless playback on both decks.
 
 | Item | Priority | Effort | Notes |
 |---|---|---|---|
-| Set up git | V2 First | Trivial | No version control exists. Required before experimental work like tape reels — enables safe rollback. Initialize repo, make initial commit, establish commit discipline. |
-| Debug setup conversation | V2 First | Conversation | Understand and optimize the current device testing loop — how code changes get to the phone, how fast, and how to inspect elements on iOS. Critical for visual iteration work. Needs a dedicated conversation to assess what's possible and set up the workflow. |
 | Tape reel visuals | High | Large | Proposed feature — replaces rev/cue knobs with reel half-circles that show playback position. See `UX_NOTES.md` for increment plan. |
-| Overlay transitions | Medium | Small–Medium | Open/close is jarring. Directional animation needed — not fade. See `UX_NOTES.md` for design direction. |
-| Overlay visual polish | Medium | Medium | Title bar, list rows, icon positioning, summary bar. See `UX_NOTES.md` for specifics. |
+| Overlay visual polish | Medium | Medium | List rows, icon positioning, summary bar (should be gray, totals only). See `UX_NOTES.md` for specifics. |
+| Queue end behavior controls | Medium | Small–Medium | Loop-B toggle + auto-stop-both toggle. Engine defaults exist; expose as buttons. See `UX_NOTES.md` and `PLAYER_CONVENTIONS.md` → Playback Model Controls. |
+| Queue: remove individual track | Medium | Small–Medium | Swipe-to-remove on queue items. Clear is currently all-or-nothing. |
 | Empty states | Medium | Small | Player screen, queue panel, browser when nothing is loaded. |
 | Typography nitpicks | Medium | Small | "Dual Source Audio" too large; Deck labels too close to top. Iterate directly in running app. |
 | Lock screen title from ID3 tags | Low | ~10 min | Check `metaCache` in `updateMediaSession()` for `title` field. |

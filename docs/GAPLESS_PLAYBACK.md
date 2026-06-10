@@ -1,22 +1,22 @@
 # Gapless Playback — Implementation Reference
 
-*Current implementation. Read this before touching Player B gapless code.*
+*Current implementation. Read this before touching deck audio code.*
 
 ---
 
 ## Status
 
-**Complete.** Player B transitions between tracks with no audible gap or click.
+**Complete on both decks.** The engine is unified: every function takes a deck id (`'a'` | `'b'`) and operates on that deck's state via the `getDeck(deck)` accessor. State variables are per-deck (`aBuffer`/`bBuffer`, `aSource`/`bSource`, `gainAFade`/`gainBFade`, etc. — listed in `CLAUDE_CONTEXT.md`). Tracks transition with no audible gap or click.
 
 | Scenario | Solution | Status |
 |---|---|---|
 | Natural transition | Overlap-add concat buffer (see below) | ✅ |
-| Play from pause/cold | 15ms fade-in via `gainBFade` | ✅ |
+| Play from pause/cold | 15ms fade-in via the deck's fade gain | ✅ |
 | Pause / stop | `setTargetAtTime(0, t, 0.003)` + `stop(t+0.015)` | ✅ |
-| Next / Prev (manual skip) | Crossfade handoff via `gainBFade` | ✅ |
-| Seek (±30s or drag) | `seekBTo` → `startBSource(newPos, true)` | ✅ |
-| Lock screen resume | Media session 'play' calls `startBSource` / `activeB.play` | ✅ |
-| Very long track (>10 min) | Stream fallback via `activeB` + `gainBStream` | ✅ |
+| Next / Prev (manual skip) | Crossfade handoff via the deck's fade gain | ✅ |
+| Seek (±30s or drag) | `seekTo(deck)` → `startSource(deck, newPos, true)` | ✅ |
+| Lock screen resume | Media session 'play' calls `startSource(deck)` (stream-mode branch for long tracks) | ✅ |
+| Very long track (>10 min) | Stream fallback via the deck's `<audio>` element + stream gain | ✅ |
 
 ---
 
@@ -26,13 +26,13 @@
 
 **Problem 2 — JS event loop scheduling:** Switching `<audio>` elements via the `ended` event introduces a gap because the JS event loop fires behind the audio render thread. On iOS this gap is 50–200ms.
 
-Both problems are solved. Player B uses `AudioBufferSourceNode` (eliminates Problem 2) with PCM trimming (eliminates Problem 1).
+Both problems are solved. Both decks use `AudioBufferSourceNode` (eliminates Problem 2) with PCM trimming (eliminates Problem 1).
 
 ---
 
 ## Architecture — Natural Transition
 
-### Encoder delay trimming (`fetchAndDecodeB`)
+### Encoder delay trimming (`fetchAndDecode`)
 
 Every track is decoded by `decodeAudioData`, then trimmed via `trimBuffer(decoded, delay, total)`.
 
@@ -49,7 +49,7 @@ Called ~0.5s before the current track ends (minimum margin). Builds a single `Au
 
 ```
 concat = [track N (trimmed)] + [overlap-add blend (xLen=64 samples)] + [track N+1 (trimmed)]
-total length = bBuffer.length + bNextBuffer.length - 64
+total length = buf.length + nxt.length - 64    (current + preloaded next buffer)
 ```
 
 The blend region (64 samples = ~1.5ms at 44.1kHz) uses equal-power weights:
@@ -57,27 +57,27 @@ The blend region (64 samples = ~1.5ms at 44.1kHz) uses equal-power weights:
 - `w_N1 = sin(t × π/2)` — fades track N+1 in
 - `cos²+sin²=1` — volume stays constant, no V-dip
 
-The concat source crossfades from the current `bSource` (15ms `gainBFade` handoff), then plays continuously through the track boundary.
+The concat source crossfades from the deck's current source (15ms fade-gain handoff), then plays continuously through the track boundary.
 
 **Why 64 samples:** boundary_waveform logs across 59 transitions show median amplitude jump of 0.049, p90 of 0.18. Equal-power blend at any xLen > 1 eliminates discontinuity. 64 samples (1.5ms) is the minimum that's inaudible as a blend artifact; larger values create perceptible "flutter" as both tracks are simultaneously present.
 
-### `bConcatBoundaryTimer` — track state handoff
+### Concat boundary timer — track state handoff
 
-`bConcatBoundaryTime = bTrackStartTime + bDuration` (the audioCtx time when track N+1's content begins in the concat buffer — consistent with the overlap-add buffer since position `bBuffer.length` in the concat still maps to this time).
+Per-deck `aConcatBoundaryTime`/`bConcatBoundaryTime` = track start time + duration (the audioCtx time when track N+1's content begins in the concat buffer — consistent with the overlap-add buffer since position `buf.length` in the concat still maps to this time).
 
-A `setTimeout` fires ~100ms before `bConcatBoundaryTime`, calling `onConcatBoundary`:
-- Updates `bBuffer`, `bDuration`, `bTrackStartTime`, `trackIdxB`
-- Triggers `preloadNextBBuffer()` for the next-next track
+A `setTimeout` (`aConcatBoundaryTimer`/`bConcatBoundaryTimer`) fires ~100ms before the boundary time, calling `onConcatBoundary`:
+- Updates the deck's buffer, duration, track start time, and track index
+- Triggers `preloadNextBuffer(deck)` for the next-next track
 - Updates UI (title, track count, album art)
 
 The concat source continues playing uninterrupted through the boundary.
 
 ### Cleanup invariant
 
-`bConcatBoundaryTimer` must be cleared any time `bSource` is replaced:
-- `startBSource` — clears at entry
-- `pauseBSource` — clears at entry
-- `clearQueueB` — clears at entry
+The deck's concat boundary timer must be cleared any time its source is replaced:
+- `startSource` — clears at entry
+- `pauseSource` — clears at entry
+- `clearQueueA` / `clearQueueB` — clears at entry
 - Jump-to-track — clears before loading new track
 
 ---
@@ -114,11 +114,11 @@ Implemented `parseLameGapless` to read encoder delay/padding directly from Xing/
 
 ## Key Invariants
 
-- `gainBFade` is the only declicking mechanism for `AudioBufferSourceNode` sources. Never start or stop without coordinating it.
-- `gainBStream` is the equivalent for stream mode (`activeB` HTMLAudioElement for tracks >10 min).
-- `cancelScheduledValues(t)` in `startBSource` cancels any pending gain schedules — correct when user navigates manually.
+- The deck's fade gain (`gainAFade`/`gainBFade`) is the only declicking mechanism for `AudioBufferSourceNode` sources. Never start or stop without coordinating it.
+- The deck's stream gain (`gainAStream`/`gainBStream`) is the equivalent for stream mode (`<audio>` element for tracks >10 min).
+- `cancelScheduledValues(t)` in `startSource` cancels any pending gain schedules — correct when user navigates manually.
 - `AudioBufferSourceNode` is one-shot: cannot pause or restart. Every seek creates a new source node.
-- `bConcatBoundaryTimer` must be cleared whenever `bSource` is replaced.
+- The deck's concat boundary timer must be cleared whenever its source is replaced.
 
 ---
 
@@ -128,14 +128,15 @@ All events appended to `logs/gapless-debug.jsonl`. Client POSTs via `/log`.
 
 | Event | When | Key fields |
 |---|---|---|
-| `decoded` | After each `fetchAndDecodeB` | `file`, `delay`, `padding`, `total`, `duration`, `source` (`lame_header`/`heuristic`/null) |
+| `decoded` | After each `fetchAndDecode` | `file`, `delay`, `padding`, `total`, `duration`, `source` (`lame_header`/`heuristic`/null) |
 | `boundary_waveform` | At `tryScheduleNext` | `lastAbs`, `firstAbs`, `last8`, `first8` — PCM amplitudes at the join point before blending |
 | `next_scheduled` | Overlap-add buffer created | `technique: 'overlap_add'`, `xLen`, `concatLen`, `boundaryAt`, `timeUntil` |
 | `concat_boundary` | `onConcatBoundary` fired | `newTrackIdx`, `audioCtxNow` |
 | `ended_fired` | Concat source exhausted | `delta` (should be <5ms vs expected end) |
-| `track_started` | `startBSource` completed | `hadSource`, `startAt`, `ctxState` |
-| `pause_b` | `pauseBSource` called | `position`, `ctxState` |
-| `mediasession_play` | Lock screen play pressed | `resumeB`, `bBuffer` |
+| `track_started` | `startSource` completed | `hadSource`, `startAt`, `ctxState` |
+| `pause` | `pauseSource` called | `position`, `ctxState` |
+| `stream_mode_start` | Long track started in stream mode | `deck`, `trackIdx`, `duration` |
+| `mediasession_play` | Lock screen play pressed | `resumeA`/`resumeB`, buffer presence |
 | `preload_skip_long` | Next track >10 min, preload skipped | — |
 
 **Interpreting `boundary_waveform`:**
@@ -147,11 +148,11 @@ All events appended to `logs/gapless-debug.jsonl`. Client POSTs via `/log`.
 
 ## Stream Mode (Tracks >10 min)
 
-Tracks too long to decode into memory use `activeB` (`HTMLAudioElement`) routed through `gainBStream → gainNodeB`. All `activeB` play/pause/seek ops ramp `gainBStream` to prevent clicks. Gapless is not achieved for the boundary to/from a long track — a gap is acceptable.
+Tracks too long to decode into memory use the deck's `<audio>` element (`audioA` / `activeB`) routed through `gainAStream`/`gainBStream` → the deck's mix gain. All element play/pause/seek ops ramp the stream gain to prevent clicks. Gapless is not achieved for the boundary to/from a long track — a gap is acceptable.
 
-`bStreamMode = true` while streaming. All Player B state ops check this first:
-- `getCurrentTimeB()` → `activeB.currentTime`
-- `pauseBSource()` → ramp + setTimeout pause
-- `seekBTo()` → ramp down, seek, ramp up
-- `startBSource()` → clears `bStreamMode`, stops `activeB`
-- `clearQueueB()` → stops `activeB`, clears `bStreamMode`
+`aStreamMode`/`bStreamMode` is true while streaming. All deck state ops check this first:
+- `getCurrentTime(deck)` → element `currentTime`
+- `pauseSource(deck)` → ramp + setTimeout pause
+- `seekTo(deck)` → ramp down, seek, ramp up
+- `startSource(deck)` → clears stream mode, stops the element
+- `clearQueueA()` / `clearQueueB()` → stops the element, clears stream mode

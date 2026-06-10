@@ -121,9 +121,16 @@ After the feature phases, a comprehensive cleanup pass:
 
 ---
 
-## Open Items (as of 2026-05-24)
+## Phase 6 — Dual-Panel Overlay Sheet (2026-05-25)
 
-- **iOS knob noise** — the offset bug is logged as low priority. The `@supports` workaround is in place.
-- **Position save fallback to localStorage** — if the server is unreachable on page load, state restore silently fails. Should mirror `saveNow()` to localStorage and fall back on server failure.
-- **Lock screen track title from ID3 tags** — Media Session currently shows the filename. `updateMediaSession()` should check `metaCache` for `title` and use it if available. ~10 minute change.
-- **Player B loop behavior** — currently loops infinitely (`advanceB` wraps with `%`). Intentional for background music. Worth a loop-toggle if the use case evolves.
+The two-stacked-modal flow (queue panel opening a browser on top of it) was replaced with a single overlay sheet holding both panels side by side — queue anchored left, browser anchored right, each 80% wide, overlapping in the middle. Tapping the peeking strip of the unfocused panel switches focus; a small "nudge" animation and directional shadows communicate which panel is on top. Panels slide in from their respective edges and the shared footer slides up from below, addressing the "floating, untethered" feeling of the old modals. A two-tap guard (`queueWasFocusedAtPointerDown`) prevents a focus-switching tap from also activating a track row. Full spec in `DESIGN_GUIDELINES.md` → Overlay Screens.
+
+## Phase 7 — Gapless Playback and the Unified Deck Engine (2026-05 → 2026-06)
+
+The longest technical arc of the project: making track transitions on background-music queues truly gapless on iOS Safari.
+
+The journey mattered as much as the destination. The first approach — pre-scheduling a second `AudioBufferSourceNode` at the current track's end time — was correct per the Web Audio spec but defeated by iOS WebKit, which emits a hardware-level click whenever a scheduled `start()` fires, below the reach of any gain automation. The fix that finally worked sidesteps scheduling entirely: build one concatenated `AudioBuffer` containing the current and next track with a 64-sample equal-power overlap-add blend at the join, and let it play continuously through the boundary. Encoder silence (LAME delay/padding) is trimmed per-track using server metadata, a client-side LAME header parser, and a heuristic PCM scan as fallback. A diagnostic logging pipeline (`postLog` → `/log` → `logs/gapless-debug.jsonl`) was built to debug all of this on-device and is now a permanent fixture. Details and rejected approaches in `GAPLESS_PLAYBACK.md`.
+
+Once Player B's engine was proven, Player A was converted from its plain `<audio>` element to the same engine, and the two implementations were merged into shared per-deck functions (`startSource(deck)`, `pauseSource(deck)`, etc.) with a `getDeck()` accessor over per-deck state variables. Both decks now play gaplessly, and both fall back to `<audio>` stream mode for tracks over 10 minutes that would OOM during decode on iOS. Along the way the track strip gained a marquee for long titles, and the server learned `.aac`/`.wav`/`.flac`.
+
+Open items now live exclusively in `CLAUDE_CONTEXT.md` → Open Items.
