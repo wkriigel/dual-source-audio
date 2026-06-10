@@ -212,22 +212,25 @@ Full gapless architecture lives in `GAPLESS_PLAYBACK.md` — read it before touc
 
 ---
 
-## Open Items (as of 2026-06-10)
+## Pending Device Checks (recorded 2026-06-10)
+
+The unified deck engine and lock-screen ID3 display still need on-device verification. Check cold position restore, pause/resume on both decks, long-track stream fallback, and natural transitions. Inspect `logs/gapless-debug.jsonl`.
+
+## Open Items
 
 For full context on each item, see `UX_NOTES.md`. For priority framework, see `VISION.md`.
-
-Done and removed from this list: git setup, device debug workflow (see Testing Workflow above), overlay transitions (dual-panel sheet with directional slide animations), track title marquee, gapless playback on both decks.
 
 | Item | Priority | Effort | Notes |
 |---|---|---|---|
 | Tape reel visuals | High | Large | Proposed feature — replaces rev/cue knobs with reel half-circles that show playback position. See `UX_NOTES.md` for increment plan. |
+| Concat buffer memory headroom | Medium | Small–Medium | `tryScheduleNext` holds current + next + concat PCM per deck (~400MB worst case, both decks). Drop standalone buffer refs once the concat owns the audio; consider lowering the 600s stream threshold if iOS crashes appear. |
 | Overlay visual polish | Medium | Medium | List rows, icon positioning, summary bar (should be gray, totals only). See `UX_NOTES.md` for specifics. |
 | Queue end behavior controls | Medium | Small–Medium | Loop-B toggle + auto-stop-both toggle. Engine defaults exist; expose as buttons. See `UX_NOTES.md` and `PLAYER_CONVENTIONS.md` → Playback Model Controls. |
 | Queue: remove individual track | Medium | Small–Medium | Swipe-to-remove on queue items. Clear is currently all-or-nothing. |
 | Empty states | Medium | Small | Player screen, queue panel, browser when nothing is loaded. |
 | Typography nitpicks | Medium | Small | "Dual Source Audio" too large; Deck labels too close to top. Iterate directly in running app. |
-| Lock screen title from ID3 tags | Low | ~10 min | Check `metaCache` in `updateMediaSession()` for `title` field. |
 | Position save fallback to localStorage | Low | ~1 hr | Mirror `saveNow()` to localStorage; fall back if server unreachable on load. |
+| Meter loop idle behavior | Low | Small | `meterLoop` runs rAF even when both decks are stopped. Pausing it must let meters decay to zero first (don't freeze mid-level). Battery nicety. |
 | Button click sounds | Low | Small | Subtle mechanical click on tap via Web Audio. |
 | iOS knob noise | Low | Unknown | `@supports` workaround in place. See `HISTORY.md` for all approaches tried. |
 | Audio effects (tape hiss/saturation) | Low | Medium | Feature-flagged. Build only after higher-priority items complete. |

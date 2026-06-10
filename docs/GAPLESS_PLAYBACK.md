@@ -124,7 +124,7 @@ Implemented `parseLameGapless` to read encoder delay/padding directly from Xing/
 
 ## Diagnostic Log Events
 
-All events appended to `logs/gapless-debug.jsonl`. Client POSTs via `/log`.
+All events appended to `logs/gapless-debug.jsonl`. Client POSTs via `/log`. The file rotates to `gapless-debug.jsonl.1` when it exceeds 5MB (one previous generation kept).
 
 | Event | When | Key fields |
 |---|---|---|

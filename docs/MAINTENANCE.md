@@ -22,7 +22,9 @@ To stop it: `Ctrl+C` in the terminal.
 Get-Process node -ErrorAction SilentlyContinue | Stop-Process -Force; node server.js
 ```
 
-**Important:** The server caches metadata and album art in memory. Any change to `server.js` requires a full restart — the running process will not pick up changes automatically. Frontend changes (`app.js`, `style.css`, `index.html`) take effect on hard-refresh without a server restart.
+**Important:** Any change to `server.js` requires a full restart — the running process will not pick up changes automatically. Frontend changes (`app.js`, `style.css`, `index.html`) take effect on hard-refresh without a server restart.
+
+The server caches metadata and gapless data in memory and persists them to `cache.json`, which is reloaded on restart — so restarts don't lose tag/duration caches. Album art is cached in memory only. Delete `cache.json` to force re-parsing (e.g., after retagging files).
 
 ---
 
@@ -167,6 +169,7 @@ audioshelf/
   roots.json             Audio library roots config
   .env                   PORT=8080
   state.json             Auto-written player state (do not edit while app is open)
+  cache.json             Auto-written metadata/gapless cache (safe to delete, gitignored)
   package.json           Node dependencies (express, dotenv, music-metadata)
   node_modules/          Installed packages (do not sync or commit)
   CLAUDE.md              Entry point for Claude sessions
