@@ -1887,9 +1887,11 @@ function makeBrowserItem(icon, name, isFile, isLoaded, onClick) {
 function updateMediaSession() {
   if (!('mediaSession' in navigator)) return;
   const track  = flatTracksA.length ? flatTracksA[trackIdxA] : null;
-  const title  = track ? baseName(track.file) : 'Dual Source Audio';
-  const artist = track ? queueA[track.queueIdx].name : '';
-  navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album: 'Dual Source Audio' });
+  const meta   = track ? metaCache.get(metaUrl(track.root, track.file)) : null;
+  const title  = meta?.title  || (track ? baseName(track.file) : 'Dual Source Audio');
+  const artist = meta?.artist || (track ? queueA[track.queueIdx].name : '');
+  navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album: meta?.album || 'Dual Source Audio' });
+  if (track && !meta) prefetchMetadata(track.root, track.file).then(m => { if (m?.title) updateMediaSession(); });
 
   navigator.mediaSession.setActionHandler('play', async () => {
     postLog({ event: 'mediasession_play', resumeA, resumeB, aBuffer: !!aBuffer, bBuffer: !!bBuffer, aPauseOffset, bPauseOffset, ctxState: audioCtx?.state });
