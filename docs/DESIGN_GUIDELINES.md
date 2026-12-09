@@ -314,7 +314,7 @@ The difference between `'paused'` and `'idle'`: both hold position and have audi
 
 ## Reference
 
-Visual reference: **Technics M202 Stereo Double Cassette Deck** (`assets/technics.jpg`)
+Visual reference: **Technics M202 Stereo Double Cassette Deck** (`assets/references/technics.jpg`)
 - VU meter segment style (vertical dividers on level bars)
 - Dual deck labeling ("Tape 1 Playback" / "Tape 2 Record/Playback")
 - Brushed aluminum knob faces

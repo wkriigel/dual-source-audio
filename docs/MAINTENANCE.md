@@ -190,9 +190,9 @@ audioshelf/
   audio/                 Audio library (browsed via roots.json, gitignored)
   logs/                  Runtime diagnostic logs (gapless-debug.jsonl, gitignored)
   assets/
-    technics.jpg         Design reference — Technics M202 cassette deck
-    figma.png            Figma design screenshot
-    dcd-v1.png … v6.jpg  Design iteration screenshots
+    screenshots/        App screenshots and interface iterations
+    design/             Figma export and title-bar sketch
+    references/         Physical hardware reference
   docs/
     CLAUDE_CONTEXT.md      Architecture, iOS constraints, patterns, open items
     VISION.md              Purpose, aesthetic direction, priority framework

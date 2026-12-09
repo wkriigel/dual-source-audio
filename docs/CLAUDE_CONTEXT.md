@@ -53,7 +53,7 @@ docs/MAINTENANCE.md         How to run, configure, add audio roots
 docs/HISTORY.md             How the app evolved and why things are the way they are
 docs/DOC_GUIDE.md           How the docs themselves are maintained
 docs/archive/               Historical documents — reference if you need context on old decisions
-assets/technics.jpg         Physical reference — Technics M202 cassette deck
+assets/references/technics.jpg  Physical reference — Technics M202 cassette deck
 ```
 
 ---

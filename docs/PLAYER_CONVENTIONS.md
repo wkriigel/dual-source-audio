@@ -21,7 +21,7 @@ The **content** on each deck is user-defined and should not be assumed by the sy
 | DJ mixer | Two-source simultaneous play, crossfader, cue/monitor conventions |
 | iOS Safari constraints | What the platform actually supports — the override for everything above |
 
-Physical reference: `assets/technics.jpg`.
+Physical reference: `assets/references/technics.jpg`.
 
 ---
 

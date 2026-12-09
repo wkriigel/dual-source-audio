@@ -62,7 +62,7 @@ The F7 session did produce some things worth keeping: the `/albumart` server end
 
 ## Phase 3 — Reskin to Cassette Deck Aesthetic
 
-The dark minimal UI was fully replaced with a design inspired by the Technics M202 dual cassette deck. Reference image: `assets/technics.jpg`.
+The dark minimal UI was fully replaced with a design inspired by the Technics M202 dual cassette deck. Reference image: `assets/references/technics.jpg`.
 
 The design principle: a physical, precision-manufactured device. Subtlety — texture and depth should be felt rather than seen. Every decision reinforces the impression of something made from aluminum and steel, not rendered on a screen.
 
