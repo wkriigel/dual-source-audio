@@ -1,80 +1,39 @@
-# Dual Source Audio
+# Audioshelf
 
-A self-hosted webapp for playing two audio streams simultaneously — an audiobook on one deck, ambient music on the other. Runs on a Windows home server, accessed from an iPhone over Tailscale as a PWA.
+<img src="assets/dcd-v6.jpg" alt="Audioshelf's two cassette-style decks and mix controls" width="440">
 
-![Dual Source Audio interface](assets/dcd-v6.jpg)
+A self-hosted audio player with two queues playing at once. Built for listening to audiobooks with ambient music underneath, with a local audio library accessible through Tailscale.
 
----
+## Under the hood
 
-## The Idea
+- Both decks share a Web Audio engine and an equal-power mix knob.
+- Short tracks join in one continuous buffer, with encoder silence trimmed. Tracks over ten minutes stream instead to limit memory use on iOS.
+- Named library roots point to folders on disk. Queues and playback positions live in a JSON file.
+- The Technics M202 inspired the controls: latching buttons, rotary knobs, and RMS meters.
+- Queue and folder panels overlap in one sheet. Tap the exposed edge to switch focus.
 
-Two independent audio queues, for audiobooks with background music. The library is local, and Tailscale provides private remote access.
+## Stack
 
----
+JavaScript, HTML/CSS, Node.js, Express, Web Audio API, music-metadata, dotenv. Tailscale, Eruda, Figma/Figma Make, Claude Code.
 
-## Design Direction
+## Getting started
 
-The UI is modeled on a Technics M202 dual cassette deck, reinterpreted rather than replicated. The visual language is early 2000s bevel and texture meets modern flat design — tactile, toy-ish, and physical. Buttons have mechanical weight. Knobs spring back. The RMS meters move like real VU meters.
+Requires Node.js 18+ and npm, plus your own audio files. iOS Safari is the main playback target. Remote access uses Tailscale on both devices; the server has no application authentication. Keep it on a trusted private network.
 
-The design process: Figma at high fidelity → semantic element labeling → Figma Make for initial code output → refined in the running app. The goal was a handoff workflow that didn't require a build pipeline or framework dependency.
+From the repository folder, in PowerShell:
 
----
-
-## Technical Approach
-
-**Stack:** Node.js + Express server, vanilla HTML/CSS/JS frontend. No framework, no build step, no CDN dependencies. Every line is readable without tooling.
-
-**Audio:** Single Web Audio API `AudioContext` with both `<audio>` elements routed through independent `GainNode`s. Equal-power crossfade mix knob. Per-deck RMS meters with peak hold, driven by `AnalyserNode` on a `requestAnimationFrame` loop.
-
-**iOS constraints:** iOS Safari interrupts the `AudioContext` on screen lock, auto-resumes audio on unlock regardless of JS, and leaves CSS `:active` stuck after first touch. All three required non-obvious workarounds discovered through testing — none are documented in MDN.
-
-**Networking:** Tailscale MagicDNS. The server never exposes disk paths — only named roots from a config file. Range-request streaming for iOS seek support.
-
-**State:** Flat JSON file. Queue, track index, and position persist across sessions for both decks.
-
----
-
-## Structure
-
-```
-server.js       Express server — endpoints, streaming, metadata, state
-roots.json      Audio library config — named roots pointing to any path on disk
-public/
-  index.html    App shell + all SVG knob definitions
-  app.js        All client logic — vanilla JS
-  style.css     All styles — CSS custom properties, no preprocessor
-docs/           Design guidelines, architecture context, project history
-assets/         Design reference images and iteration screenshots
+```powershell
+npm ci
+Copy-Item roots.json.example roots.json
+Copy-Item .env.example .env
 ```
 
----
+Edit `roots.json` to point at your audio folders, then run:
 
-## Build Process
-
-The project was de-risked through a deliberate test sequence before any app code was written:
-
-1. **iOS dual audio** — validated that Safari can play two streams simultaneously and documented the platform quirks
-2. **Tailscale** — confirmed LAN + LTE access via MagicDNS
-3. **Server** — built and tested all endpoints over Tailscale on mobile data
-4. **App** — built the full frontend against the working server
-
-Each rung was tested on the actual device before the next was started. The development notes from each phase are in `docs/archive/`.
-
----
-
-## Setup
-
-```
-npm install
-cp roots.json.example roots.json   # then edit the path to your audio library
-cp .env.example .env
+```powershell
 node server.js
 ```
 
-The `audio/` directory is not included in the repo — it's personal media. Add your own audio files in subdirectories: each subfolder becomes a browsable item in the app. Point `roots.json` at any folder on disk (or multiple folders). See `docs/MAINTENANCE.md` for the expected directory structure.
+Open **[localhost:8080](http://localhost:8080)**. No build step.
 
----
-
-## Development Environment
-
-Windows 11 · VS Code · PowerShell · Node.js · Claude Code
+More notes: [setup and API](docs/MAINTENANCE.md), [gapless playback](docs/GAPLESS_PLAYBACK.md), [controls](docs/PLAYER_CONVENTIONS.md), [design](docs/DESIGN_GUIDELINES.md), and [development history](docs/HISTORY.md).
