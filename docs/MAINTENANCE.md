@@ -6,7 +6,7 @@ How to run, configure, and maintain Dual Source Audio on Windows 11.
 
 ## Starting the Server
 
-Open a terminal in `C:\path\to\audioshelf\` and run:
+Open a terminal in the repository folder and run:
 
 ```
 node server.js
@@ -124,8 +124,17 @@ Player positions are saved to `state.json` in the project root. This file is aut
 
 ```json
 {
-  "playerA": { "root": "My Library", "folder": "...", "trackIndex": 2, "position": 847.3 },
-  "playerB": { "queue": [...], "trackIndex": 0, "position": 12.4 }
+  "mixBalance": 0,
+  "playerA": {
+    "queue": [{ "root": "My Library", "folder": "Book Title" }],
+    "trackIndex": 2,
+    "position": 847.3
+  },
+  "playerB": {
+    "queue": [{ "root": "My Library", "folder": "Album Title" }],
+    "trackIndex": 0,
+    "position": 12.4
+  }
 }
 ```
 

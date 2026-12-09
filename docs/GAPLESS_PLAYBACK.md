@@ -6,11 +6,11 @@
 
 ## Status
 
-**Complete on both decks.** The engine is unified: every function takes a deck id (`'a'` | `'b'`) and operates on that deck's state via the `getDeck(deck)` accessor. State variables are per-deck (`aBuffer`/`bBuffer`, `aSource`/`bSource`, `gainAFade`/`gainBFade`, etc. — listed in `CLAUDE_CONTEXT.md`). Tracks transition with no audible gap or click.
+**Implemented on both decks; on-device verification remains pending for the unified engine.** The engine is unified: every function takes a deck id (`'a'` | `'b'`) and operates on that deck's state via the `getDeck(deck)` accessor. State variables are per-deck (`aBuffer`/`bBuffer`, `aSource`/`bSource`, `gainAFade`/`gainBFade`, etc. — listed in `CLAUDE_CONTEXT.md`). The engine concatenates trimmed tracks to avoid event-loop delays at the track boundary. See `CLAUDE_CONTEXT.md` for pending device checks.
 
 | Scenario | Solution | Status |
 |---|---|---|
-| Natural transition | Overlap-add concat buffer (see below) | ✅ |
+| Natural transition | Concat buffer (see below) | ✅ |
 | Play from pause/cold | 15ms fade-in via the deck's fade gain | ✅ |
 | Pause / stop | `setTargetAtTime(0, t, 0.003)` + `stop(t+0.015)` | ✅ |
 | Next / Prev (manual skip) | Crossfade handoff via the deck's fade gain | ✅ |
@@ -26,7 +26,7 @@
 
 **Problem 2 — JS event loop scheduling:** Switching `<audio>` elements via the `ended` event introduces a gap because the JS event loop fires behind the audio render thread. On iOS this gap is 50–200ms.
 
-Both problems are solved. Both decks use `AudioBufferSourceNode` (eliminates Problem 2) with PCM trimming (eliminates Problem 1).
+Both decks use `AudioBufferSourceNode` to avoid event-loop switching at the boundary, with PCM trimming to remove encoder silence when metadata or the heuristic detects it.
 
 ---
 
@@ -43,27 +43,22 @@ Trim source priority:
 
 The `decoded` log event records which source was used and the delay/padding values extracted.
 
-### Overlap-add concat buffer (`tryScheduleNext`)
+### Concat buffer (`tryScheduleNext`)
 
-Called ~0.5s before the current track ends (minimum margin). Builds a single `AudioBuffer` containing both tracks with an equal-power crossfade at the boundary, then plays it continuously — no `AudioBufferSourceNode.start()` at the track boundary.
+Called when the next track is ready and at least 0.5s remains in the current track. Builds a single `AudioBuffer` containing both trimmed tracks, then plays continuously through the track boundary.
 
 ```
-concat = [track N (trimmed)] + [overlap-add blend (xLen=64 samples)] + [track N+1 (trimmed)]
-total length = buf.length + nxt.length - 64    (current + preloaded next buffer)
+concat = [track N (trimmed)] + [track N+1 (trimmed)]
+total length = buf.length + nxt.length
 ```
 
-The blend region (64 samples = ~1.5ms at 44.1kHz) uses equal-power weights:
-- `w_N  = cos(t × π/2)` — fades track N out
-- `w_N1 = sin(t × π/2)` — fades track N+1 in
-- `cos²+sin²=1` — volume stays constant, no V-dip
+The concat source takes over from the current source with a 15ms fade-gain handoff. There is no new source start at the track boundary itself.
 
-The concat source crossfades from the deck's current source (15ms fade-gain handoff), then plays continuously through the track boundary.
-
-**Why 64 samples:** boundary_waveform logs across 59 transitions show median amplitude jump of 0.049, p90 of 0.18. Equal-power blend at any xLen > 1 eliminates discontinuity. 64 samples (1.5ms) is the minimum that's inaudible as a blend artifact; larger values create perceptible "flutter" as both tracks are simultaneously present.
+The current unified engine copies the tracks directly, without blending their boundary. Commit `8506656` removed the earlier 64-sample overlap-add implementation during engine unification; Git history does not establish why. Boundary click behavior needs device verification.
 
 ### Concat boundary timer — track state handoff
 
-Per-deck `aConcatBoundaryTime`/`bConcatBoundaryTime` = track start time + duration (the audioCtx time when track N+1's content begins in the concat buffer — consistent with the overlap-add buffer since position `buf.length` in the concat still maps to this time).
+Per-deck `aConcatBoundaryTime`/`bConcatBoundaryTime` = track start time + duration (the audioCtx time when track N+1's content begins in the concat buffer — position `buf.length` in the concat maps to this time).
 
 A `setTimeout` (`aConcatBoundaryTimer`/`bConcatBoundaryTimer`) fires ~100ms before the boundary time, calling `onConcatBoundary`:
 - Updates the deck's buffer, duration, track start time, and track index
@@ -82,7 +77,13 @@ The deck's concat boundary timer must be cleared any time its source is replaced
 
 ---
 
-## What Was Tried and Rejected
+## Earlier Approaches and Findings
+
+### Earlier 64-sample overlap-add implementation
+
+Commit `394f92b` blended the tail of track N with the head of track N+1 using `cos(t × π/2)` and `sin(t × π/2)` weights. The result was `buf.length + nxt.length - xLen` samples long, with `xLen` capped at 64. This was present on Deck 2 before engine unification and is not in the current implementation.
+
+**Why 64 samples:** boundary_waveform logs across 59 transitions show median amplitude jump of 0.049, p90 of 0.18. Equal-power blend at any xLen > 1 eliminates discontinuity. 64 samples (1.5ms) is the minimum that's inaudible as a blend artifact; larger values create perceptible "flutter" as both tracks are simultaneously present.
 
 ### Pre-scheduled separate source
 
@@ -98,7 +99,7 @@ Attempted to mask the hardware transient with an aggressive gain ramp around `en
 
 After the concat buffer approach eliminated hardware transients, a residual click remained from PCM waveform discontinuity at the join point (last sample of track N ≠ first sample of track N+1). A cosine fade-out (last 128 samples of N) and fade-in (first 128 samples of N+1) were applied in-place. Eliminated the click.
 
-**Rejected because:** creates a 12ms V-dip (volume dips to zero and back). Perceptible as a "vinyl pop" artifact on sustained ambient content. The overlap-add approach supersedes this.
+**Rejected because:** creates a 12ms V-dip (volume dips to zero and back). Perceptible as a "vinyl pop" artifact on sustained ambient content. The earlier overlap-add implementation superseded this at the time.
 
 ### Heuristic PCM trim threshold 0.001
 
@@ -129,8 +130,8 @@ All events appended to `logs/gapless-debug.jsonl`. Client POSTs via `/log`. The 
 | Event | When | Key fields |
 |---|---|---|
 | `decoded` | After each `fetchAndDecode` | `file`, `delay`, `padding`, `total`, `duration`, `source` (`lame_header`/`heuristic`/null) |
-| `boundary_waveform` | At `tryScheduleNext` | `lastAbs`, `firstAbs`, `last8`, `first8` — PCM amplitudes at the join point before blending |
-| `next_scheduled` | Overlap-add buffer created | `technique: 'overlap_add'`, `xLen`, `concatLen`, `boundaryAt`, `timeUntil` |
+| `boundary_waveform` | At `tryScheduleNext` | `lastAbs`, `firstAbs`, `last8`, `first8` — PCM amplitudes on each side of the join point |
+| `next_scheduled` | Concat buffer created | `technique: 'concat_buffer'`, `concatLen`, `boundaryAt`, `timeUntil` |
 | `concat_boundary` | `onConcatBoundary` fired | `newTrackIdx`, `audioCtxNow` |
 | `ended_fired` | Concat source exhausted | `delta` (should be <5ms vs expected end) |
 | `track_started` | `startSource` completed | `hadSource`, `startAt`, `ctxState` |
@@ -142,7 +143,7 @@ All events appended to `logs/gapless-debug.jsonl`. Client POSTs via `/log`. The 
 **Interpreting `boundary_waveform`:**
 - `lastAbs` near zero (< 0.01): end of track N is already silent — trimming may be over-aggressive
 - `firstAbs` near zero (< 0.01): start of track N+1 is still silent — trimming missed silence
-- Both > 0.05: real audio at both sides of join — overlap-add blend is handling the discontinuity
+- Both > 0.05: real audio at both sides of the join; the current direct concatenation may leave a waveform discontinuity
 
 ---
 

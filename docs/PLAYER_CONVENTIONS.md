@@ -123,7 +123,7 @@ Stop always lands in `idle`. This is the visual distinction from pause — stop 
 ## Gapless Playback
 
 Gapless is required for continuous audio split across tracks (live albums, long works). Current reality:
-- Both decks: gapless via the overlap-add concat buffer engine. Works for tracks ≤10 min.
+- Both decks: gapless via the concat buffer engine. Works for tracks ≤10 min.
 - Boundaries to/from a stream-mode track (>10 min) have a brief gap. Acceptable for now.
 
 See `GAPLESS_PLAYBACK.md` for implementation details and troubleshooting.

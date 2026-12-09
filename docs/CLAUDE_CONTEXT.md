@@ -65,7 +65,7 @@ assets/technics.jpg         Physical reference — Technics M202 cassette deck
 All endpoints documented in `MAINTENANCE.md`. Key points:
 - `roots.json` defines named roots. The client never sees actual disk paths — only root names.
 - `/audio` serves with range request support (HTTP 206) — required for iOS seek.
-- `/metadata` and `/albumart` are cached in memory for the server's lifetime. Server restart clears cache.
+- Metadata and gapless caches persist in `cache.json` across restarts. Album art is cached in memory only.
 - All audio/metadata/albumart endpoints validate the resolved path stays within the named root (path traversal protection via `resolveAudioPath`).
 
 ### Frontend
@@ -157,9 +157,9 @@ Full gapless architecture lives in `GAPLESS_PLAYBACK.md` — read it before touc
 - New source starts after live source: `startAt = now + 0.015`. `setValueAtTime(0, startAt)` + `linearRampToValueAtTime(1, startAt + 0.015)`.
 - New source with no live source (fresh play/resume): `setValueAtTime(0, now)` + `linearRampToValueAtTime(1, now + 0.015)`.
 
-**Gapless flow (overlap-add concat buffer):**
+**Gapless flow (concat buffer):**
 1. `startSource(deck)` → `preloadNextBuffer(deck)` (async, fetches+decodes next track)
-2. ~0.5s before track end, `tryScheduleNext(dk)` builds a single concat `AudioBuffer` of both tracks with a 64-sample equal-power blend at the boundary, and hands playback off to it
+2. Once the next buffer is ready, with at least 0.5s remaining, `tryScheduleNext(dk)` concatenates both trimmed tracks into one `AudioBuffer` and hands playback off to it. The current implementation does not blend the track boundary
 3. A timer fires `onConcatBoundary` near the boundary — swaps track state vars and UI while audio plays continuously through the join
 
 **Key invariants:** `cancelScheduledValues(t)` in `startSource` cancels pending gain schedules on manual navigation. The concat boundary timer must be cleared whenever the deck's source is replaced. `AudioBufferSourceNode` is one-shot — every seek/resume creates a new node.
@@ -214,7 +214,10 @@ Full gapless architecture lives in `GAPLESS_PLAYBACK.md` — read it before touc
 
 ## Pending Device Checks (recorded 2026-06-10)
 
-The unified deck engine and lock-screen ID3 display still need on-device verification. Check cold position restore, pause/resume on both decks, long-track stream fallback, and natural transitions. Inspect `logs/gapless-debug.jsonl`.
+The following changes still need on-device verification:
+
+1. Unified deck engine (`8506656`): cold position restore on Deck 1, lock-screen pause/resume on both decks, long-track stream fallback, and natural gapless transitions. Inspect `logs/gapless-debug.jsonl`.
+2. Lock-screen ID3 title/artist display through `updateMediaSession()`.
 
 ## Open Items
 

@@ -32,7 +32,6 @@ These findings lived in `RUNG_1_TEST.md` and are now distilled into `CLAUDE_CONT
 
 Networking setup. Installed Tailscale on both Windows and iPhone. Confirmed LTE access by MagicDNS hostname. Worked first try.
 
-
 **Rung 3: Real server**
 
 Built the full Node.js/Express server with: `roots.json` multi-root config, `/browse` tree navigation, `/files` recursive listing, `/audio` range-request streaming, `/metadata` and `/albumart` with in-memory caching, `/state` persistence. All tested over Tailscale on LTE.
@@ -131,6 +130,6 @@ The longest technical arc of the project: making track transitions on background
 
 The journey mattered as much as the destination. The first approach — pre-scheduling a second `AudioBufferSourceNode` at the current track's end time — was correct per the Web Audio spec but defeated by iOS WebKit, which emits a hardware-level click whenever a scheduled `start()` fires, below the reach of any gain automation. The fix that finally worked sidesteps scheduling entirely: build one concatenated `AudioBuffer` containing the current and next track with a 64-sample equal-power overlap-add blend at the join, and let it play continuously through the boundary. Encoder silence (LAME delay/padding) is trimmed per-track using server metadata, a client-side LAME header parser, and a heuristic PCM scan as fallback. A diagnostic logging pipeline (`postLog` → `/log` → `logs/gapless-debug.jsonl`) was built to debug all of this on-device and is now a permanent fixture. Details and rejected approaches in `GAPLESS_PLAYBACK.md`.
 
-Once Player B's engine was proven, Player A was converted from its plain `<audio>` element to the same engine, and the two implementations were merged into shared per-deck functions (`startSource(deck)`, `pauseSource(deck)`, etc.) with a `getDeck()` accessor over per-deck state variables. Both decks now play gaplessly, and both fall back to `<audio>` stream mode for tracks over 10 minutes that would OOM during decode on iOS. Along the way the track strip gained a marquee for long titles, and the server learned `.aac`/`.wav`/`.flac`.
+Player A was then converted from its plain `<audio>` element to the same engine, and the two implementations were merged into shared per-deck functions (`startSource(deck)`, `pauseSource(deck)`, etc.) with a `getDeck()` accessor over per-deck state variables. The unified implementation concatenated trimmed tracks directly, removing the earlier 64-sample overlap blend (`8506656`). The recorded follow-up still called for device verification. Both decks fall back to `<audio>` stream mode for tracks over 10 minutes that would OOM during decode on iOS. Along the way the track strip gained a marquee for long titles, and the server learned `.aac`/`.wav`/`.flac`.
 
 Open items now live exclusively in `CLAUDE_CONTEXT.md` → Open Items.
