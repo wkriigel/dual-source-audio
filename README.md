@@ -1,6 +1,6 @@
-# Audioshelf
+# Dual Source Audio
 
-<img src="assets/dcd-v6.jpg" alt="Audioshelf's two cassette-style decks and mix controls" width="440">
+<img src="assets/dcd-v6.jpg" alt="Dual Source Audio's two cassette-style decks and mix controls" width="440">
 
 A self-hosted audio player with two queues playing at once. Built for listening to audiobooks with ambient music underneath, with a local audio library accessible through Tailscale.
 
